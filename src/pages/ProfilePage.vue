@@ -1,16 +1,43 @@
 <script setup lang="ts">
-import { ArrowLeft, Camera, Check, Image as ImageIcon, RotateCcw, ShieldCheck } from 'lucide-vue-next'
-import { computed, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { ArrowLeft, Camera, Image, Check, RotateCcw, ShieldCheck } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { makeAvatar } from '../utils/avatar'
-import { fileToCompressedDataUrl } from '../utils/imageTools'
-import { clearAvatar, clearWallpaper, openWallpaperPicker, personalize, setAvatar, wallpaperName, wallpaperStyle } from '../utils/personalize'
-import { AGE_RANGES, AVAILABILITY, CITIES, GENDERS, MBTI_TYPES, OCCUPATIONS, STYLE_PREFS, profile, saveProfile } from '../utils/profile'
-import { chooseRole, identities, session, setMbti, setName, type RoleKey } from '../utils/session'
+import MatchFields from '../components/MatchFields.vue'
+import {
+  clearAvatar, openWallpaperPicker, loadPublishedProfile, personalize, publishedProfile, publishedProfileError, savePublishedProfile
+} from '../utils/personalize'
+import { AGE_RANGES, AVAILABILITY, CITIES, GENDERS, OCCUPATIONS, STYLE_PREFS, profile, saveProfile } from '../utils/profile'
+import { localPortfolioId } from '../utils/localPortfolio'
+import { chooseRole, identities, isCertifiedPhotographer, session, setName, signOut, type RoleKey } from '../utils/session'
+import type { MatchFormValue } from '../utils/matchOptions'
+import { currentMatchForm, persistMatchForm } from '../utils/matchProfile'
+import AvatarCamera from '../components/AvatarCamera.vue'
+import PortfolioPanel from '../features/profile/PortfolioPanel.vue'
+import { usePhotographerStudio } from '../features/profile/usePhotographerStudio'
+
+const route = useRoute()
+const router = useRouter()
+const editingAvatar = ref(false)
+const avatarError = ref('')
+async function resetAvatar() {
+  avatarError.value = ''
+  try {
+    if (!await clearAvatar()) avatarError.value = '无法保存头像，请检查浏览器存储空间。'
+  } catch (error) {
+    avatarError.value = error instanceof Error ? error.message : '头像恢复失败，请重试。'
+  }
+}
+
+const studioStore = usePhotographerStudio({ onUnauthorized: handleUnauthorized })
+function handleUnauthorized() {
+  if (session.orderAccountId) signOut()
+  void router.replace({ name: 'login', query: { redirect: route.fullPath } })
+}
 
 const name = ref(session.name)
 const role = ref<string>(session.role)
-const mbti = ref(session.mbti)
+const matchForm = reactive<MatchFormValue>(currentMatchForm())
 const gender = ref(profile.gender)
 const ageRange = ref(profile.ageRange)
 const occupation = ref(profile.occupation)
@@ -21,30 +48,22 @@ const device = ref(profile.device)
 const availability = ref(profile.availability)
 const matchProfile = ref(profile.matchProfile)
 const savedAt = ref('')
+const saving = ref(false)
+const saveError = ref('')
+const loadingPublic = ref(false)
+let savedTimer = 0
+const formDraft = () => ({ name: name.value, role: role.value, matchForm: { ...matchForm }, gender: gender.value,
+  ageRange: ageRange.value, occupation: occupation.value, city: city.value, bio: bio.value,
+  styles: [...styles.value], device: device.value, availability: availability.value, matchProfile: matchProfile.value })
+const formSnapshot = () => JSON.stringify(formDraft())
+const lastSavedForm = ref(formSnapshot())
+const dirty = computed(() => formSnapshot() !== lastSavedForm.value)
+const showActions = computed(() => dirty.value || saving.value || !!(savedAt.value || saveError.value || publishedProfileError.value))
+const cityOptions = computed(() => city.value && !CITIES.includes(city.value) ? [city.value, ...CITIES] : CITIES)
+const styleOptions = computed(() => [...new Set([...STYLE_PREFS, ...(publishedProfile.value?.tags ?? [])])])
 
 const avatar = computed(() => makeAvatar(name.value))
 const avatarSrc = computed(() => personalize.avatar || avatar.value)
-// 2026-11-16 用户：头像可上传。压成 512 方图后存本机，顶栏同步；失败如实提示。
-const avatarInput = ref<HTMLInputElement | null>(null)
-const avatarBusy = ref(false)
-const avatarError = ref('')
-
-async function onAvatarChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  avatarError.value = ''
-  avatarBusy.value = true
-  try {
-    const dataUrl = await fileToCompressedDataUrl(file, { maxEdge: 512, square: true, quality: 0.86 })
-    if (!setAvatar(dataUrl)) avatarError.value = '这张图太大，本机存不下；换一张小一点的。'
-  } catch (err) {
-    avatarError.value = err instanceof Error ? err.message : '这张图没有处理成功，换一张试试'
-  } finally {
-    avatarBusy.value = false
-  }
-}
 const roleText = computed(() => identities.find((item) => item.key === role.value)?.label || '未选身份')
 const sinceLabel = computed(() => {
   if (!session.since) return '今天'
@@ -69,39 +88,85 @@ function toggleStyle(item: string) {
   else styles.value.push(item)
 }
 
-function save() {
-  setName(name.value)
-  if (role.value) chooseRole(role.value as RoleKey)
-  setMbti(mbti.value)
+async function save() {
+  if (!dirty.value || saving.value || loadingPublic.value) return
+  window.clearTimeout(savedTimer)
+  saveError.value = ''
+  savedAt.value = ''
+  const draft = formDraft()
+  if (isCertifiedPhotographer.value) {
+    saving.value = true
+    try {
+      await savePublishedProfile({
+        name: draft.name.trim() || '访客',
+        bio: draft.bio.trim(),
+        tags: draft.styles
+      })
+    } catch (error) {
+      saveError.value = error instanceof Error ? error.message : '摄影师资料暂时无法保存，请重试。'
+      return
+    } finally {
+      saving.value = false
+    }
+  }
+  setName(draft.name)
+  if (draft.role) chooseRole(draft.role as RoleKey)
+  // MBTI / 生日 / 星座 / 五行 / 匹配偏好：只保存在本机并在请求时发给后端排序，不展示匹配分。
+  persistMatchForm(draft.matchForm)
   saveProfile({
-    gender: gender.value,
-    ageRange: ageRange.value,
-    occupation: occupation.value,
-    city: city.value,
-    bio: bio.value.trim(),
-    styles: [...styles.value],
-    device: device.value.trim(),
-    availability: availability.value,
-    matchProfile: matchProfile.value
+    gender: draft.gender,
+    ageRange: draft.ageRange,
+    occupation: draft.occupation,
+    city: draft.city,
+    bio: draft.bio.trim(),
+    styles: draft.styles,
+    device: draft.device.trim(),
+    availability: draft.availability,
+    matchProfile: draft.matchProfile
   })
+  lastSavedForm.value = JSON.stringify(draft)
   savedAt.value = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  savedTimer = window.setTimeout(() => { savedAt.value = '' }, 1400)
+}
+
+/** v-model 绑在 reactive 对象上会尝试重新赋值 const；这里显式就地合并，保持引用稳定。 */
+function updateMatchForm(value: MatchFormValue) {
+  Object.assign(matchForm, value)
 }
 
 function reset() {
-  name.value = session.name
+  window.clearTimeout(savedTimer)
+  const shared = isCertifiedPhotographer.value ? publishedProfile.value : undefined
+  name.value = shared?.name ?? session.name
   role.value = session.role
-  mbti.value = session.mbti
+  Object.assign(matchForm, currentMatchForm())
   gender.value = profile.gender
   ageRange.value = profile.ageRange
   occupation.value = profile.occupation
-  city.value = profile.city
-  bio.value = profile.bio
-  styles.value = [...profile.styles]
-  device.value = profile.device
+  city.value = shared?.city ?? profile.city
+  bio.value = shared?.bio ?? profile.bio
+  styles.value = [...(shared?.tags ?? profile.styles)]
+  device.value = shared?.devices?.join('、') ?? profile.device
   availability.value = profile.availability
   matchProfile.value = profile.matchProfile
   savedAt.value = ''
+  saveError.value = ''
+  lastSavedForm.value = formSnapshot()
 }
+
+async function reloadPublic() {
+  if (!isCertifiedPhotographer.value) return
+  loadingPublic.value = true
+  await loadPublishedProfile()
+  loadingPublic.value = false
+  if (publishedProfile.value) reset()
+}
+
+onMounted(reloadPublic)
+onBeforeUnmount(() => {
+  window.clearTimeout(savedTimer)
+  studioStore.stop()
+})
 </script>
 
 <template>
@@ -110,18 +175,22 @@ function reset() {
       <RouterLink class="profile-back" to="/discover"><ArrowLeft :size="14" />返回约拍</RouterLink>
       <span class="profile-eyebrow">PERSONAL FILE / 2026</span>
       <h1>你的拍摄档案</h1>
-      <p>资料只保存在这台设备的浏览器里，不会上传。改完点「保存修改」，约拍与搭子匹配会用这份信息。</p>
+      <p v-if="isCertifiedPhotographer">称呼、简介、风格和作品会展示在公开主页。匹配偏好仅自己可见。</p>
+      <p v-else>资料保存在这台设备的浏览器里。匹配时会参考 MBTI、星座、五行与偏好。改完点「保存修改」。</p>
     </header>
 
     <div class="profile-layout">
       <aside class="profile-card">
-        <button class="profile-avatar-edit" type="button" :aria-label="personalize.avatar ? '更换头像' : '上传头像'" @click="avatarInput?.click()">
-          <img class="profile-avatar" :src="avatarSrc" :alt="`${name || '我'}的头像`" />
-          <span class="profile-avatar-hint"><Camera :size="13" aria-hidden="true" />{{ avatarBusy ? '处理中…' : '更换头像' }}</span>
-        </button>
-        <input ref="avatarInput" type="file" accept="image/*" hidden @change="onAvatarChange" />
-        <button v-if="personalize.avatar" class="profile-avatar-reset" type="button" @click="clearAvatar()">恢复默认头像</button>
-        <p v-if="avatarError" class="profile-avatar-error" role="status">{{ avatarError }}</p>
+        <div class="appearance">
+          <button type="button" class="profile-avatar-edit" aria-label="更换头像" @click="editingAvatar = true">
+            <img class="profile-avatar" :src="avatarSrc" :alt="name + '的头像'" />
+            <span class="profile-avatar-hint"><Camera :size="13" />更换头像</span>
+          </button>
+          <button type="button" class="wallpaper-button" @click="openWallpaperPicker"><Image :size="15" />选择壁纸</button>
+        </div>
+        <button v-if="personalize.avatar" type="button" class="profile-avatar-reset" @click="resetAvatar">恢复默认头像</button>
+        <p v-if="avatarError" role="alert">{{ avatarError }}</p>
+        <AvatarCamera v-if="editingAvatar" @close="editingAvatar = false" />
         <strong class="profile-name">{{ name || '未命名' }}</strong>
         <span class="profile-role">{{ roleText }}<i />{{ city }}</span>
         <p class="profile-bio" :class="{ 'is-empty': !bio.trim() }">{{ bio.trim() || '还没有写一句话简介。' }}</p>
@@ -133,11 +202,15 @@ function reset() {
 
         <dl class="profile-meta">
           <div><dt>加入拍社</dt><dd>{{ sinceLabel }}</dd></div>
-          <div><dt>资料存放</dt><dd>本机 localStorage</dd></div>
-          <div><dt>当前身份</dt><dd>{{ roleText }}</dd></div>
         </dl>
 
-        <p class="profile-note"><ShieldCheck :size="14" /><span>换浏览器或清缓存后需要重新填写；资料不会同步到其他设备。</span></p>
+        <RouterLink v-if="!isCertifiedPhotographer && session.orderAccountId" class="button button-ghost"
+          to="/studio/office?view=profile">申请摄影师认证</RouterLink>
+        <RouterLink v-if="isCertifiedPhotographer || localPortfolioId" class="button button-ghost"
+          :to="{ name: 'photographer', params: { id: session.photographerId || localPortfolioId } }">查看作品主页</RouterLink>
+        <RouterLink v-else-if="!session.orderAccountId" class="button button-ghost"
+          :to="{ name: 'login', query: { redirect: '/studio', orderSession: '1' } }">使用认证摄影师账号登录</RouterLink>
+        <p v-if="!isCertifiedPhotographer" class="profile-note"><ShieldCheck :size="14" /><span>换浏览器或清缓存后需要重新填写。</span></p>
       </aside>
 
       <div class="profile-form">
@@ -146,7 +219,7 @@ function reset() {
           <div class="profile-fields">
             <label class="profile-field">
               <span>显示称呼</span>
-              <input v-model="name" type="text" maxlength="20" placeholder="你的称呼" />
+              <input v-model="name" type="text" :maxlength="isCertifiedPhotographer ? 40 : 20" placeholder="你的称呼" />
             </label>
 
             <fieldset class="profile-field">
@@ -171,10 +244,10 @@ function reset() {
                   <option v-for="item in OCCUPATIONS" :key="item" :value="item">{{ item }}</option>
                 </select>
               </label>
-              <label class="profile-field">
+              <label v-if="!isCertifiedPhotographer" class="profile-field">
                 <span>常驻城市</span>
                 <select v-model="city">
-                  <option v-for="item in CITIES" :key="item" :value="item">{{ item }}</option>
+                  <option v-for="item in cityOptions" :key="item" :value="item">{{ item }}</option>
                 </select>
               </label>
             </div>
@@ -192,14 +265,15 @@ function reset() {
             <fieldset class="profile-field">
               <legend>喜欢的风格（可多选）</legend>
               <div class="profile-chips profile-chips--styles">
-                <button v-for="item in STYLE_PREFS" :key="item" type="button" :class="{ active: styles.includes(item) }" :aria-pressed="styles.includes(item)" @click="toggleStyle(item)">{{ item }}</button>
+                <button v-for="item in styleOptions" :key="item" type="button" :class="{ active: styles.includes(item) }" :aria-pressed="styles.includes(item)" @click="toggleStyle(item)">{{ item }}</button>
               </div>
             </fieldset>
 
             <div class="profile-row">
-              <label class="profile-field">
+              <label v-if="!isCertifiedPhotographer" class="profile-field">
                 <span>常用机型</span>
-                <input v-model="device" type="text" maxlength="30" placeholder="例如：索尼 A7M5 / 手机" />
+                <input v-model="device" type="text" :maxlength="isCertifiedPhotographer ? undefined : 30"
+                  :placeholder="isCertifiedPhotographer ? '例如：索尼 A7M5、手机' : '例如：索尼 A7M5 / 手机'" />
               </label>
               <fieldset class="profile-field">
                 <legend>方便的时间</legend>
@@ -220,54 +294,46 @@ function reset() {
                 <option value="">先不选</option>
                 <option v-for="item in identities" :key="item.key" :value="item.key">{{ item.label }}</option>
               </select>
+              <small>此处的身份用于推荐。工作台权限由拍社摄影师认证开通。</small>
             </label>
-            <label class="profile-field">
-              <span>MBTI（只用于搭子匹配）</span>
-              <select v-model="mbti">
-                <option value="">先不填</option>
-                <option v-for="type in MBTI_TYPES" :key="type" :value="type">{{ type }}</option>
-              </select>
-            </label>
+          </div>
+
+          <div class="profile-match">
+            <div class="profile-match-head">
+              <strong>匹配资料</strong>
+              <span>选填。只用于后端给客户推荐摄影师时排序；不公开展示，也不能拿来筛客户。</span>
+            </div>
+            <MatchFields :model-value="matchForm" target-label="摄影师" id-prefix="profile-match" @update:model-value="updateMatchForm" />
           </div>
 
           <label class="profile-switch">
             <input v-model="matchProfile" type="checkbox" />
             <span class="profile-switch-track"><i /></span>
             <span class="profile-switch-copy">
-              <strong>允许在匹配中参考年龄段与职业</strong>
-              <small>关闭后只按地点、时间、预算与风格匹配；资料仍然只存在本机。</small>
+              <strong>推荐摄影师时使用匹配资料</strong>
+              <small>关闭后不再发送匹配偏好。生日仅在本机用于推算星座与五行。</small>
             </span>
           </label>
         </section>
 
-        <section class="profile-section">
-          <div class="profile-section-head"><span>04</span><h2>个性化</h2><small>只在这台设备生效</small></div>
-          <div class="profile-personalize">
-            <div class="personalize-wallpaper">
-              <span class="personalize-thumb" :style="wallpaperStyle(personalize.wallpaper) ?? undefined">
-                <ImageIcon v-if="!personalize.wallpaper" :size="18" aria-hidden="true" />
-              </span>
-              <div class="personalize-copy">
-                <strong>页面壁纸 · {{ wallpaperName(personalize.wallpaper) }}</strong>
-                <small>一张，用在个人信息、摄影工作台和我的约拍；只保存这台设备。</small>
-              </div>
-              <div class="personalize-actions">
-                <button class="personalize-btn" type="button" @click="openWallpaperPicker()">选择壁纸</button>
-                <button v-if="personalize.wallpaper" class="personalize-link" type="button" @click="clearWallpaper()">恢复默认</button>
-              </div>
-            </div>
-            <p class="personalize-note">头像与壁纸都只存在这个浏览器里，不会上传；换设备或清缓存会回到默认。</p>
-          </div>
-        </section>
+        <PortfolioPanel id="portfolio" :store="studioStore" @unauthorized="handleUnauthorized" />
       </div>
     </div>
 
-    <div class="profile-actions">
-      <span v-if="savedAt" class="profile-saved"><Check :size="14" />已保存 · {{ savedAt }}</span>
-      <span v-else class="profile-hint">改动只在本机生效</span>
-      <button class="profile-reset" type="button" @click="reset"><RotateCcw :size="14" />还原</button>
-      <button class="profile-save" type="button" @click="save"><Check :size="15" />保存修改</button>
-    </div>
+    <Transition name="profile-action-bar">
+      <div v-if="showActions" class="profile-actions">
+        <div class="profile-action-status" aria-live="polite">
+          <span v-if="savedAt && !dirty" class="profile-saved"><Check :size="14" />已保存 · {{ savedAt }}</span>
+          <span v-else-if="saveError" class="profile-hint" role="alert">{{ saveError }}</span>
+          <span v-else-if="publishedProfileError" class="profile-hint" role="alert">{{ publishedProfileError }}</span>
+        </div>
+        <div class="profile-action-buttons">
+          <button v-if="publishedProfileError" class="profile-reset" type="button" @click="reloadPublic">重试读取</button>
+          <button class="profile-reset" type="button" :disabled="!dirty || saving" @click="reset"><RotateCcw :size="14" />还原</button>
+          <button class="profile-save" type="button" :disabled="!dirty || saving || loadingPublic || (isCertifiedPhotographer && !publishedProfile)" @click="save"><Check :size="15" />{{ saving ? '正在保存…' : '保存修改' }}</button>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -331,6 +397,7 @@ function reset() {
 .profile-note svg { flex: 0 0 auto; margin-top: 1px; color: var(--p-coral); }
 
 .profile-form { display: grid; gap: 0; min-width: 0; }
+.profile-panel { min-width: 0; }
 .profile-section { padding: 22px 0; border-top: 1px solid var(--p-line); }
 .profile-section:first-child { padding-top: 0; border-top: 0; }
 .profile-section-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 15px; }
@@ -375,6 +442,16 @@ function reset() {
 .profile-chips button.active { border-color: rgba(233, 139, 107, .75); background: rgba(233, 139, 107, .14); color: #ffd9c9; }
 .profile-chips--styles button { min-height: 36px; }
 
+.profile-match {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--p-line);
+  border-radius: 14px;
+  background: rgba(238, 242, 245, .02);
+}
+.profile-match-head { display: grid; gap: 3px; margin-bottom: 12px; }
+.profile-match-head strong { font-size: 11.5px; font-weight: 500; color: var(--p-ink-2); }
+.profile-match-head span { font-size: 9.5px; line-height: 1.65; color: var(--p-ink-3); }
 .profile-switch { display: flex; align-items: flex-start; gap: 11px; margin-top: 18px; padding: 12px 13px; border-radius: 12px; border: 1px solid var(--p-line); background: rgba(238, 242, 245, .02); cursor: pointer; }
 .profile-switch input { position: absolute; opacity: 0; pointer-events: none; }
 .profile-switch-track { position: relative; flex: 0 0 auto; width: 36px; height: 21px; margin-top: 1px; border-radius: 999px; background: rgba(238, 242, 245, .16); transition: background .25s ease; }
@@ -402,8 +479,15 @@ function reset() {
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 20px 50px rgba(0, 0, 0, .35);
 }
-.profile-hint { margin-right: auto; color: var(--p-ink-3); font-size: 10px; }
-.profile-saved { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; color: #8fc9a8; font-size: 10.5px; }
+.profile-action-status { flex: 1; min-width: 0; min-height: 1.3em; }
+.profile-action-buttons { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.profile-hint { color: var(--p-ink-3); font-size: 10px; }
+.profile-saved { display: inline-flex; align-items: center; gap: 6px; color: #8fc9a8; font-size: 10.5px; }
+.profile-action-bar-enter-active, .profile-action-bar-leave-active { transition: opacity .24s ease, transform .24s ease; }
+.profile-action-bar-enter-from, .profile-action-bar-leave-to { opacity: 0; transform: translateY(10px); }
+@media (prefers-reduced-motion: reduce) {
+  .profile-action-bar-enter-active, .profile-action-bar-leave-active { transition: none; }
+}
 .profile-reset { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(238, 242, 245, .2); background: transparent; color: var(--p-ink-2); font-size: 11.5px; }
 .profile-reset:hover { border-color: rgba(238, 242, 245, .38); color: var(--p-ink); }
 .profile-save { display: inline-flex; align-items: center; gap: 7px; min-height: 42px; padding: 0 20px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #f2a080, #e98b6b 60%, #d9734f); color: #1b2225; font-size: 12px; font-weight: 700; box-shadow: 0 14px 32px rgba(233, 139, 107, .24); transition: transform .2s ease; }
@@ -416,7 +500,7 @@ function reset() {
 @media (max-width: 620px) {
   .profile-row { grid-template-columns: 1fr; }
   .profile-actions { flex-wrap: wrap; }
-  .profile-hint, .profile-saved { width: 100%; }
+  .profile-action-status, .profile-action-buttons { width: 100%; }
   .profile-save { flex: 1; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -448,40 +532,12 @@ function reset() {
   text-underline-offset: 3px; cursor: pointer; transition: color .2s ease;
 }
 .profile-avatar-reset:hover { color: #e9896b; }
-.profile-avatar-error { margin: 8px 0 0; color: #f0a48f; font-size: 10.5px; line-height: 1.55; }
 
-.personalize-wallpaper {
-  display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 14px; align-items: center;
-  padding: 14px; border: 1px solid rgba(238, 242, 245, .1); border-radius: 16px;
-  background: rgba(238, 242, 245, .03);
-}
-.personalize-thumb {
-  display: grid; place-items: center; width: 92px; height: 58px; border-radius: 10px;
-  border: 1px solid rgba(238, 242, 245, .12); background-color: #0d1218;
-  background-position: center; background-size: cover; color: rgba(238, 242, 245, .4);
-}
-.personalize-copy { display: grid; gap: 4px; min-width: 0; }
-.personalize-copy strong { font-size: 12.5px; font-weight: 500; }
-.personalize-copy small { color: rgba(238, 242, 245, .46); font-size: 10.5px; line-height: 1.6; }
-.personalize-actions { display: flex; align-items: center; gap: 10px; }
-.personalize-btn {
-  min-height: 36px; padding: 0 14px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(233, 139, 107, .5); background: rgba(233, 139, 107, .12);
-  color: #ffd9c9; font-size: 11.5px; transition: background .2s ease, border-color .2s ease;
-}
-.personalize-btn:hover { border-color: rgba(233, 139, 107, .9); background: rgba(233, 139, 107, .2); }
-.personalize-link {
-  padding: 0; border: 0; background: none; color: rgba(238, 242, 245, .46);
-  font-size: 10.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
-}
-.personalize-link:hover { color: #e9896b; }
-.personalize-note { margin: 10px 0 0; color: rgba(238, 242, 245, .38); font-size: 10.5px; line-height: 1.6; }
+.appearance { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.wallpaper-button { display:flex; align-items:center; gap:7px; color:#ffe0d3; background:#241b18a6; border:1px solid #ffc3a866; padding:10px 14px; border-radius:20px; cursor:pointer }
+.wallpaper-button:hover { background:#693d2e }
+#portfolio { margin-top:28px; scroll-margin-top:92px; padding-bottom:60px }
 
-@media (max-width: 720px) {
-  .personalize-wallpaper { grid-template-columns: 72px minmax(0, 1fr); }
-  .personalize-thumb { width: 72px; height: 46px; }
-  .personalize-actions { grid-column: span 2; }
-}
 
 /* ===== 2026-11-16 用户：圆角 + 液态渐变玻璃（替换原来的灰面） ===== */
 .profile-page {
@@ -546,19 +602,11 @@ function reset() {
   background: linear-gradient(135deg, #f4a688 0%, #e9896b 58%, #d9734f 100%);
   box-shadow: 0 10px 24px -12px rgba(233, 139, 107, .6), inset 0 1px 0 rgba(255, 255, 255, .36);
 }
-.profile-page .profile-switch {
-  border: 1px solid rgba(255, 255, 255, .14); border-radius: 16px;
+.profile-page .profile-switch {  border: 1px solid rgba(255, 255, 255, .14); border-radius: 16px;
   background: linear-gradient(160deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .028));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
 }
 .profile-page .profile-section { border-top-color: rgba(255, 255, 255, .10); }
-.profile-page .personalize-wallpaper {
-  border: 1px solid rgba(255, 255, 255, .15); border-radius: 18px;
-  background:
-    radial-gradient(120% 140% at 0% 0%, rgba(108, 188, 176, .14), transparent 60%),
-    linear-gradient(160deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .03));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
-}
 .profile-page .profile-actions {
   border: 1px solid rgba(255, 255, 255, .16); border-radius: 20px;
   background: linear-gradient(160deg, rgba(20, 26, 34, .82), rgba(10, 14, 18, .72));

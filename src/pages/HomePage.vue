@@ -11,11 +11,13 @@ import {
   AI_LABEL_DICTIONARY,
   styleLabel, subjectLabel, toneLabel, type AiClassifyResult, type AiLabelDefinition
 } from '../utils/aiLabels'
-import { spiralWallWorks, works } from '../data/mock'
+import { wallAdditions } from '../data/newShowcase'
+import { photographers, spiralWallWorks, works } from '../data/mock'
 import heroBackground from '../assets/hero-stars.webp'
 import bundBackground from '../assets/works/bund-night.jpg'
 import wallBackground from '../assets/works/city-wall.jpg'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import GuestMatch from '../components/GuestMatch.vue'
 import SpiralWall, { type SpiralItem } from '../components/SpiralWall.vue'
 import type { WorkCard } from '../types'
 import { brand } from '../utils/brand'
@@ -138,6 +140,18 @@ let meteorCleanup: (() => void) | undefined
 let particleRender: (() => void) | undefined
 let revealObserver: IntersectionObserver | undefined
 const router = useRouter()
+const route = useRoute()
+const guestMatchOpen = ref(route.query.trial === '1')
+
+function closeGuestMatch() {
+  guestMatchOpen.value = false
+  if (route.query.trial === '1') {
+    const query = { ...route.query }
+    delete query.trial
+    delete query.work
+    router.replace({ name: 'home', query, hash: route.hash })
+  }
+}
 const location = ref('西安 · 小寨')
 const scene = ref('古风、夜景、灯笼感')
 const shootAt = ref('周六 · 11 月 14 日')
@@ -170,7 +184,11 @@ const progress = computed(() => `${String(activeIndex.value + 1).padStart(2, '0'
 
 /* 螺旋照片墙（2026-11-15）：16 张用户实拍，打散混排，数据来自 mock.spiralWorks
    2026-11-16：用户 Q5 拍板「进」，改用 mock.spiralWallWorks（原 28 张 + 薛定谔三张 = 31） */
-const spiralItems: SpiralItem[] = spiralWallWorks.map((work) => ({
+const wallGallery = spiralWallWorks.flatMap((work, i) => {
+  const addition = i % 2 === 0 && wallAdditions[i / 2]
+  return addition ? [addition, work] : [work]
+})
+const spiralItems: SpiralItem[] = wallGallery.map((work) => ({
   id: work.id,
   image: work.imageUrl,
   title: work.title,
@@ -181,6 +199,15 @@ const spiralItems: SpiralItem[] = spiralWallWorks.map((work) => ({
   story: work.story
 }))
 const selectedSpiral = ref<WorkCard | null>(null)
+
+/* 2026-11-17 用户指出的歧义：作者的常驻地和作品的拍摄地是两件事。
+   详情面板里「作者」下面显示常驻（西安 · 区），「拍摄于」显示作品地点。 */
+const photographerById = new Map(photographers.map((item) => [item.id, item]))
+function authorCity(id: string) {
+  if (id === 'showcase-youla') return '西安'
+  const person = photographerById.get(id)
+  return person ? [person.city, person.district].filter(Boolean).join(' · ') : '待确认'
+}
 const spiralWallRef = ref<{ close: () => void } | null>(null)
 
 /**
@@ -198,7 +225,7 @@ function pinToWall() {
 }
 
 function onSpiralSelect(item: SpiralItem) {
-  selectedSpiral.value = spiralWallWorks.find((work) => work.id === item.id) ?? null
+  selectedSpiral.value = wallGallery.find((work) => work.id === item.id) ?? null
   hasSelected.value = Boolean(selectedSpiral.value)
   pinToWall()
 }
@@ -639,6 +666,9 @@ onMounted(async () => {
           进入拍社
           <MoveUpRight :size="17" aria-hidden="true" />
         </RouterLink>
+        <button v-else class="home-enter spiral-enter" type="button" aria-haspopup="dialog" @click="guestMatchOpen = true">
+          免登录试一次匹配 <Sparkles :size="17" aria-hidden="true" />
+        </button>
         <!-- 2026-11-16 用户：已登录回首页只留「进入拍社」，不再显示滑动提示（未登录才显示） -->
         <button v-if="!isAuthed" class="spiral-scroll-hint" type="button" @click="goScreen(1)">
           <span>向下滑动进入拍社</span>
@@ -667,8 +697,8 @@ onMounted(async () => {
       <Transition name="detail-fade">
       <aside v-if="selectedSpiral" class="spiral-detail" :key="selectedSpiral.id">
         <div class="detail-topline"><span>NOW IN FOCUS</span><span>{{ selectedSpiral.shootDate }}</span><button class="detail-close" type="button" aria-label="收起详情" @click="closeSpiralDetail"><X :size="15" /></button></div>
-        <div class="detail-author"><img :src="selectedSpiral.photographerAvatar" :alt="selectedSpiral.photographerName" /><div><span>作者</span><strong>{{ selectedSpiral.photographerName }}</strong><small>{{ selectedSpiral.city }}</small></div></div>
-        <div class="detail-copy"><p class="detail-place">{{ selectedSpiral.location }}</p><h2>{{ selectedSpiral.title }}</h2><p v-if="selectedSpiral.story">{{ selectedSpiral.story }}</p></div>
+              <div class="detail-author"><img :src="selectedSpiral.photographerAvatar" :alt="selectedSpiral.id === 'showcase-yuan' ? '渊' : selectedSpiral.photographerName" /><div><span>{{ selectedSpiral.id === 'showcase-yuan' ? '出镜 Coser' : '作者' }}</span><strong>{{ selectedSpiral.id === 'showcase-yuan' ? '渊' : selectedSpiral.photographerName }}</strong><small v-if="selectedSpiral.photographerId">常驻 {{ authorCity(selectedSpiral.photographerId) }}</small></div></div>
+        <div class="detail-copy"><p class="detail-place">拍摄于 {{ selectedSpiral.location }}</p><h2>{{ selectedSpiral.title }}</h2><p v-if="selectedSpiral.story">{{ selectedSpiral.story }}</p></div>
         <dl class="detail-facts"><div><dt>PHOTO STYLE</dt><dd><span v-for="tag in selectedSpiral.styles" :key="tag">{{ tag }}</span></dd></div><div><dt>CAPTURED WITH</dt><dd>{{ selectedSpiral.device ?? '待补充' }}</dd></div></dl>
         <div class="detail-note"><Info :size="14" /><span>照片展示作者署名与设备信息，详细介绍非强制填写项。</span></div>
         <div class="detail-upload-row">
@@ -765,8 +795,9 @@ onMounted(async () => {
             {{ isAuthed ? '继续浏览拍社' : '进入拍社' }}
             <MoveUpRight :size="18" />
           </button>
-          <RouterLink class="home-ai-link" to="/match">说不清该找谁？让 AI 帮你撮合 <ArrowUpRight :size="15" /></RouterLink>
-          <small>约拍 · 接拍 · 圈子 · 我的约拍 · 摄影师工作台</small>
+          <RouterLink v-if="isAuthed" class="home-ai-link" to="/match">说不清该找谁？让 AI 帮你撮合 <ArrowUpRight :size="15" /></RouterLink>
+          <button v-else class="home-ai-link home-guest-link" type="button" aria-haspopup="dialog" @click="guestMatchOpen = true">免登录试一次匹配 <ArrowUpRight :size="15" aria-hidden="true" /></button>
+          <small>约拍 · 接拍 · 我的约拍 · 摄影师工作台</small>
         </div>
       </div>
       <button class="screen-cue is-up" type="button" aria-label="回到第一屏" @click="goScreen(0)">
@@ -778,9 +809,11 @@ onMounted(async () => {
 
     <Transition name="modal-fade"><div v-if="showUpload" class="upload-backdrop" @click.self="closeUpload"><section class="upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title"><button class="modal-close" type="button" aria-label="关闭" @click="closeUpload"><X :size="19" /></button><div class="upload-modal-head"><span class="spiral-kicker"><span class="kicker-line" />ADD TO THE FIELD</span><h2 id="upload-title">把你的现场放进照片墙</h2><p>只需要一张照片。署名、标签和机型会被完整保留，其他文字交给你或 AI。</p></div><div class="upload-modal-body"><div class="upload-preview" :class="{ 'has-image': uploadPreview }" @click="chooseFile"><img v-if="uploadPreview" :src="uploadPreview" alt="待上传照片预览" /><div v-else><Upload :size="25" /><strong>拖入或选择一张照片</strong><small>JPG / PNG · 建议长边 1600px 以上</small></div><input ref="uploadInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="handleFile" /></div><div class="upload-fields"><label><span>作品标题</span><input v-model="uploadTitle" placeholder="例如：雨停之后的街角" /></label><label><span>这张照片的介绍</span><textarea v-model="uploadDescription" rows="5" placeholder="写下你想留下的那句话，或交给 AI 帮你整理。" /></label><div class="ai-copy-row"><button class="ai-toggle" :class="{ active: useAiCopy }" type="button" @click="useAiCopy = !useAiCopy"><span class="toggle-dot" /><span>允许 AI 美化文字</span></button><button class="ai-generate" type="button" :disabled="!useAiCopy || copyLoading" @click="generateCopy"><Sparkles :size="14" /> {{ copyLoading ? '生成中…' : '生成介绍' }}</button></div><div class="upload-exclude"><ScanLine :size="15" /><span>AI 只生成照片相关描述，不会修改作者、标签和机型。</span></div></div></div><div v-if="aiError" class="ai-result-panel is-error" role="status"><p class="ai-result-error">{{ aiError }}</p><small class="ai-result-note">风格与影调来自本地模型；服务没起来时这里不会伪造标签。</small></div><div v-else-if="aiStyleTags.length || aiToneTags.length || aiSubjectTags.length || aiNeedsReview || aiSubjectGateNote" class="ai-result-panel" role="status"><div v-if="aiStyleTags.length" class="ai-tag-group"><span class="ai-tag-label">STYLE · AI 识别</span><span v-for="tag in aiStyleTags" :key="tag.code" class="ai-tag is-style" :class="{ 'is-muted': tag.removed }"><span>{{ tag.label }}</span><b v-if="tag.percent && !aiNeedsReview">{{ tag.percent }}%</b><button type="button" :aria-label="tag.removed ? '恢复 AI 风格标签' : '移除 AI 风格标签'" @click.stop="toggleAiTag('style', tag.code)">{{ tag.removed ? '恢复' : '移除' }}</button></span></div><div v-if="aiToneTags.length" class="ai-tag-group"><span class="ai-tag-label">TONE · AI 识别</span><span v-for="tag in aiToneTags" :key="tag.code" class="ai-tag is-tone" :class="{ 'is-muted': tag.removed }"><span>{{ tag.label }}</span><button type="button" :aria-label="tag.removed ? '恢复 AI 影调标签' : '移除 AI 影调标签'" @click.stop="toggleAiTag('tone', tag.code)">{{ tag.removed ? '恢复' : '移除' }}</button></span><span v-if="aiLatency" class="ai-tag is-meta">{{ aiLatency }}</span></div><div v-if="aiSubjectTags.length" class="ai-tag-group"><span class="ai-tag-label">SUBJECT · AI 识别</span><span v-for="tag in aiSubjectTags" :key="tag.code" class="ai-tag is-tone" :class="{ 'is-muted': tag.removed }"><span>{{ tag.label }}</span><button type="button" :aria-label="tag.removed ? '恢复 AI 题材标签' : '移除 AI 题材标签'" @click.stop="toggleAiTag('subject', tag.code)">{{ tag.removed ? '恢复' : '移除' }}</button></span></div><div class="ai-tag-group"><span class="ai-tag-label">人工修正</span><span v-for="tag in manualTags" :key="tag.kind + '-' + tag.code" class="ai-tag is-manual"><span>{{ tag.label }}</span><button type="button" aria-label="删除人工标签" @click.stop="removeManualTag(tag)">删除</button></span><span v-if="!manualTags.length" class="ai-result-note">暂无</span></div><div class="ai-tag-group"><select v-model="manualTagKind" aria-label="人工标签类型"><option value="style">风格</option><option value="tone">影调</option><option value="subject">题材</option></select><input v-model="manualTagInput" type="text" maxlength="40" placeholder="输入中文标签或 code" aria-label="输入人工标签" @keyup.enter="addManualTag" /><button type="button" class="ai-copy-title" @click="addManualTag"><Plus :size="13" /> 添加</button></div><small class="ai-result-note">AI 识别与人工修正分开记录；人工增删只保存在当前上传弹窗，不改模型结果。</small><small v-if="aiNeedsReview" class="ai-result-note">建议人工确认：当前置信度低于业务阈值。</small><small v-if="aiSubjectGateNote" class="ai-result-note">{{ aiSubjectGateNote }}</small><small v-else-if="aiConfidenceSource" class="ai-result-note">置信度来源：{{ aiConfidenceSource }}</small></div><div v-if="copyResult || copyError || copyLoading || copyStreamText" class="ai-copy-panel" role="status" aria-live="polite"><div v-if="copyResult" class="ai-copy-head"><span class="ai-tag-label">TITLE</span><button v-for="title in copyResult.titles" :key="title" type="button" class="ai-copy-title" @click="uploadTitle = title">{{ title }}</button></div><div v-if="copyLoading || copyStreamText" class="ai-copy-stream"><span class="ai-tag-label">INTRO</span><span class="ai-copy-stream-text">{{ copyStreamText || '正在整理照片相关描述' }}<i v-if="copyLoading" class="ai-copy-caret" aria-hidden="true" /></span></div><p v-if="copyError" class="ai-result-error">{{ copyError }}</p><p v-if="copyResult" class="ai-copy-note">{{ copyResult.mode === 'llm' ? 'AI 生成 · 已避开时间/地点/人物关系等画面外信息' : copyResult.note }}</p></div><div class="upload-review-bar"><div class="review-status" :class="`is-${reviewState}`"><template v-if="reviewState === 'idle'"><Info :size="16" /><span>上传后先通过识别图片模型检查</span></template><template v-else-if="reviewState === 'checking'"><LoaderCircle class="spin" :size="16" /><span>模型正在检查画面内容与敏感元素…</span></template><template v-else-if="reviewState === 'approved'"><Check :size="16" /><span>识别通过，可以提交人工审核</span></template><template v-else><Check :size="16" /><span>已提交，等待人工审核</span></template></div><div class="upload-actions"><button class="upload-ghost" type="button" @click="closeUpload">稍后再说</button><button class="upload-submit" type="button" :disabled="reviewState === 'checking'" @click="reviewState === 'approved' ? submitForReview() : runReview()">{{ reviewState === 'approved' ? '提交人工审核' : reviewState === 'checking' ? '检查中…' : '先检查这张照片' }}</button></div></div></section></div></Transition>
   </div>
+  <GuestMatch v-if="guestMatchOpen" :selected-id="typeof route.query.work === 'string' ? route.query.work : ''" @close="closeGuestMatch" />
 </template>
 
 <style scoped>
+.home-guest-link { padding: 0; border: 0; background: none; cursor: pointer; }
 .spiral-scroll-hint {
   display: inline-flex;
   align-items: center;

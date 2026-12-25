@@ -1,17 +1,8 @@
-/**
- * 本机个性化：头像 + 页面壁纸（2026-11-16 用户拍板）
- *
- * 用户选的是「全局一张壁纸 + 本机 localStorage」：
- *  - 头像：个人资料页上传，顶栏同步；
- *  - 壁纸：一张，用在个人信息、摄影工作台、我的约拍（三个页面共用）；
- *  - 只存这台设备的浏览器，不接后端、不上传（资料页那句「不会上传」继续成立）。
- *
- * 拆成独立文件而不是塞进 utils/profile.ts：profile 是「资料字段」，
- * 这里是「外观」，换后端时两者的迁移节奏不一样。
- */
-
-import { reactive, ref } from 'vue'
+import { reactive, ref, shallowRef, watch } from 'vue'
+import { request } from '../services/api'
+import type { PublishedWallpaper } from '../types'
 import { bgUrl, localWorkUrl } from './media'
+import { isCertifiedPhotographer, session } from './session'
 
 export interface WallpaperPreset {
   id: string
@@ -39,6 +30,19 @@ export type WallpaperChoice =
   | { kind: 'preset'; id: string }
   | { kind: 'custom'; dataUrl: string }
   | null
+
+export interface PublishedProfile {
+  name: string
+  city: string
+  bio: string
+  tags: string[]
+  devices: string[]
+  avatar: string
+  wallpaper: PublishedWallpaper
+}
+
+type ProfilePatch = Partial<Omit<PublishedProfile, 'wallpaper'> & { wallpaper: WallpaperChoice }>
+type DisplayWallpaper = WallpaperChoice | PublishedWallpaper
 
 export interface PersonalizeState {
   /** 上传头像的 dataURL；空串 = 用姓名首字母生成的默认头像 */
@@ -77,11 +81,65 @@ function read(): PersonalizeState {
   }
 }
 
-export const personalize = reactive<PersonalizeState>(read())
+const localAppearance = reactive<PersonalizeState>(read())
+export const publishedProfile = shallowRef<PublishedProfile>()
+export const publishedProfileError = ref('')
+export const personalize = reactive({
+  get avatar() { return isCertifiedPhotographer.value ? publishedProfile.value?.avatar || '' : localAppearance.avatar },
+  get wallpaper() { return isCertifiedPhotographer.value ? publishedProfile.value?.wallpaper ?? null : localAppearance.wallpaper }
+})
+
+let refresh: AbortController | undefined
+let pendingSave: Promise<unknown> = Promise.resolve()
+
+export async function loadPublishedProfile() {
+  refresh?.abort()
+  if (!isCertifiedPhotographer.value) return
+  const controller = new AbortController()
+  refresh = controller
+  const previousSave = pendingSave
+  const account = session.orderAccountId
+  publishedProfileError.value = ''
+  try {
+    await previousSave
+    if (controller.signal.aborted) return
+    const data = await request<PublishedProfile>('/me/photographer/presentation', {
+      headers: { 'X-Paishe-Expected-Account': account }, cache: 'no-store',
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])
+    })
+    if (!controller.signal.aborted) publishedProfile.value = data
+  } catch {
+    if (!controller.signal.aborted) publishedProfileError.value = '暂时无法读取你的摄影师资料。'
+  }
+}
+
+watch([isCertifiedPhotographer, () => session.orderAccountId, () => session.photographerId], () => {
+  publishedProfile.value = undefined
+  publishedProfileError.value = ''
+  void loadPublishedProfile()
+}, { immediate: true })
+
+export function savePublishedProfile(patch: ProfilePatch) {
+  const account = session.orderAccountId
+  const save = pendingSave.then(async () => {
+    if (!isCertifiedPhotographer.value || session.orderAccountId !== account) throw new Error('登录账号已切换，请重试。')
+    refresh?.abort()
+    const data = await request<PublishedProfile>('/me/photographer/presentation', {
+      method: 'PATCH', body: JSON.stringify(patch), cache: 'no-store',
+      headers: { 'X-Paishe-Expected-Account': account }, signal: AbortSignal.timeout(10000)
+    })
+    if (session.orderAccountId !== account) throw new Error('登录账号已切换，请重试。')
+    publishedProfile.value = data
+    publishedProfileError.value = ''
+    return data
+  })
+  pendingSave = save.catch(() => {})
+  return save
+}
 
 function persist(): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(personalize))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(localAppearance))
     return true
   } catch {
     /* 隐私模式或超出配额：如实返回 false，由调用方提示，不假装成功 */
@@ -89,48 +147,54 @@ function persist(): boolean {
   }
 }
 
-export function setAvatar(dataUrl: string): boolean {
-  const previous = personalize.avatar
-  personalize.avatar = dataUrl
-  personalize.updatedAt = Date.now()
+export async function setAvatar(dataUrl: string): Promise<boolean> {
+  if (isCertifiedPhotographer.value) {
+    await savePublishedProfile({ avatar: dataUrl })
+    return true
+  }
+  const previous = localAppearance.avatar
+  localAppearance.avatar = dataUrl
+  localAppearance.updatedAt = Date.now()
   if (persist()) return true
-  personalize.avatar = previous
+  localAppearance.avatar = previous
   return false
 }
 
 export function clearAvatar() {
-  personalize.avatar = ''
-  personalize.updatedAt = Date.now()
-  persist()
+  return setAvatar('')
 }
 
-export function setWallpaper(choice: WallpaperChoice): boolean {
-  const previous = personalize.wallpaper
-  personalize.wallpaper = choice
-  personalize.updatedAt = Date.now()
+export async function setWallpaper(choice: WallpaperChoice): Promise<boolean> {
+  if (isCertifiedPhotographer.value) {
+    await savePublishedProfile({ wallpaper: choice })
+    return true
+  }
+  const previous = localAppearance.wallpaper
+  localAppearance.wallpaper = choice
+  localAppearance.updatedAt = Date.now()
   if (persist()) return true
-  personalize.wallpaper = previous
+  localAppearance.wallpaper = previous
   return false
 }
 
 export function clearWallpaper() {
-  setWallpaper(null)
+  return setWallpaper(null)
 }
 
-export function wallpaperPresetOf(choice: WallpaperChoice): WallpaperPreset | null {
+export function wallpaperPresetOf(choice: DisplayWallpaper): WallpaperPreset | null {
   return choice?.kind === 'preset' ? WALLPAPER_PRESETS.find((item) => item.id === choice.id) ?? null : null
 }
 
-export function wallpaperName(choice: WallpaperChoice = personalize.wallpaper): string {
+export function wallpaperName(choice: DisplayWallpaper = personalize.wallpaper): string {
   if (!choice) return '未设置'
   if (choice.kind === 'custom') return '我上传的图'
   return wallpaperPresetOf(choice)?.name ?? '未设置'
 }
 
 /** 直接给模板用的 background-image 样式；没设壁纸返回 null */
-export function wallpaperStyle(choice: WallpaperChoice = personalize.wallpaper): Record<string, string> | null {
+export function wallpaperStyle(choice: DisplayWallpaper): Record<string, string> | null {
   if (!choice) return null
-  if (choice.kind === 'custom') return { backgroundImage: `url("${choice.dataUrl}")` }
+  if (choice.kind === 'custom') return { backgroundImage: `url("${'url' in choice ? choice.url : choice.dataUrl}")` }
   const preset = wallpaperPresetOf(choice)
   if (!preset || !preset.value) return null
   return { backgroundImage: preset.kind === 'gradient' ? preset.value : `url("${preset.value}")` }

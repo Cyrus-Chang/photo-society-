@@ -25,7 +25,7 @@ import {
 import { styleLabel, toneLabel } from '../utils/aiLabels'
 import { resolveWorkImage } from '../utils/media'
 
-const props = defineProps<{ city?: string }>()
+const props = defineProps<{ city?: string; compact?: boolean }>()
 
 type Phase = 'idle' | 'loading' | 'vector' | 'tags' | 'error'
 
@@ -203,36 +203,42 @@ onBeforeUnmount(releasePreview)
 </script>
 
 <template>
-  <section class="sf-finder" :class="[`is-${phase}`]" aria-live="polite">
+  <section class="sf-finder" :class="[`is-${phase}`, { 'is-compact': compact }]" aria-live="polite">
     <header class="sf-head">
-      <span class="sf-kicker">STYLE FINDER / 以图搜图</span>
-      <h2>上传一张心仪样片，找口味最接近的摄影师</h2>
-      <p class="sf-lede">
+      <span v-if="!compact" class="sf-kicker">STYLE FINDER / 以图搜图</span>
+      <h2>{{ compact ? '以图搜图' : '上传一张心仪样片，找口味最接近的摄影师' }}</h2>
+      <p v-if="!compact" class="sf-lede">
         第二条路：不看关键词，看画面。风格标签那条 13 类分类照旧展示，这里只负责「这张样片像谁拍的」。
       </p>
     </header>
 
     <div class="sf-bar">
-      <input ref="inputRef" class="sf-file" type="file" accept="image/*" @change="onFileChange" />
+      <input ref="inputRef" class="sf-file" type="file" accept="image/*" tabindex="-1" @change="onFileChange" />
       <button class="sf-pick" type="button" :disabled="busy" @click="pickFile">
         <LoaderCircle v-if="busy" class="spin" :size="15" />
         <ImagePlus v-else :size="15" />
         {{ busy ? '检索中…' : previewUrl ? '换一张样片' : '选择样片' }}
       </button>
 
-      <div v-if="previewUrl" class="sf-preview">
-        <img :src="previewUrl" alt="你上传的样片" />
-        <span class="sf-preview-name">{{ fileName }}</span>
-      </div>
+      <Transition name="sf-change">
+        <div v-if="previewUrl" class="sf-preview">
+          <img :src="previewUrl" alt="你上传的样片" />
+          <span class="sf-preview-name">{{ fileName }}</span>
+        </div>
+      </Transition>
 
-      <p v-if="statusText" class="sf-status"><LoaderCircle class="spin" :size="13" />{{ statusText }}</p>
+      <Transition name="sf-change">
+        <p v-if="statusText" class="sf-status"><LoaderCircle class="spin" :size="13" />{{ statusText }}</p>
+      </Transition>
 
       <button v-if="previewUrl && !busy" class="sf-reset" type="button" @click="reset">
         <RotateCcw :size="13" />清空
       </button>
     </div>
 
-    <p v-if="errorText" class="sf-error" role="alert"><AlertTriangle :size="15" />{{ errorText }}</p>
+    <Transition name="sf-change">
+      <p v-if="errorText" class="sf-error" role="alert"><AlertTriangle :size="15" />{{ errorText }}</p>
+    </Transition>
 
     <div v-if="hasResult" class="sf-results">
       <div class="sf-source">
@@ -277,3 +283,56 @@ onBeforeUnmount(releasePreview)
     </div>
   </section>
 </template>
+
+<style scoped>
+.sf-finder.is-compact {
+  margin-bottom: 12px;
+  padding: 12px;
+  border-color: rgba(166, 217, 239, .24);
+  background: linear-gradient(135deg, rgba(44, 42, 51, .82), rgba(19, 28, 38, .9));
+  box-shadow: none;
+}
+
+.is-compact .sf-head h2 {
+  color: var(--ps-panel-ice, #a6d9ef);
+  font: 600 13px/1.4 var(--ps-sans);
+}
+
+.is-compact .sf-bar {
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.is-compact .sf-preview { min-width: 0; }
+.is-compact .sf-preview-name { color: #b8c7d4; }
+.is-compact :is(.sf-badge, .sf-source small, .sf-card-id, .sf-preview-name) { min-width: 0; }
+.is-compact .sf-badge {
+  height: auto;
+  padding-block: 4px;
+  white-space: normal;
+}
+
+.sf-results {
+  animation: sf-result-in 240ms cubic-bezier(.22, 1, .36, 1);
+}
+
+@keyframes sf-result-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+.sf-change-enter-active,
+.sf-change-leave-active {
+  transition: opacity 180ms ease, transform 220ms cubic-bezier(.22, 1, .36, 1);
+}
+.sf-change-enter-from,
+.sf-change-leave-to {
+  opacity: 0;
+  transform: translateY(5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-results { animation: none; }
+  .sf-change-enter-active,
+  .sf-change-leave-active { transition: none; }
+}
+</style>

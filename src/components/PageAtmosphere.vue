@@ -20,10 +20,8 @@ const FILE: Record<'discover' | 'market', string> = {
   market: 'market-nebula.webp'
 }
 
-const mediaStyle = computed(() => {
-  const url = bgUrl(FILE[props.variant])
-  return url ? { backgroundImage: `url("${url}")` } : {}
-})
+const image = computed(() => bgUrl(FILE[props.variant]))
+const mediaStyle = computed(() => image.value ? { backgroundImage: `url("${image.value}")` } : {})
 
 const wrapRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -230,6 +228,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="wrapRef" class="ps-atmos" :class="`ps-atmos-${variant}`" aria-hidden="true">
     <div class="ps-atmos-media" :style="mediaStyle" />
+    <img v-if="variant === 'discover' && image" class="ps-atmos-photo" :src="image" alt="" />
     <div class="ps-atmos-scrim" />
     <canvas ref="canvasRef" class="ps-atmos-canvas" />
   </div>
@@ -254,12 +253,33 @@ onBeforeUnmount(() => {
 }
 
 .ps-atmos-discover .ps-atmos-media {
-  background-position: center 42%;
-  filter: saturate(0.92);
-  /* 这张图底部自带版权条（用户已决定不裁原图）。
-     这里只做构图：往上放大一点、锚点偏上，把版权条推出画面，不动素材本身。 */
-  transform: scale(1.16);
-  transform-origin: 50% 6%;
+  /* 同图的柔化层只填补原图周围的空隙。 */
+  filter: blur(32px);
+  transform: scale(1.08);
+}
+
+.ps-atmos-photo {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: min(100%, 150dvh);
+  height: auto;
+  object-fit: contain;
+  transform: translate(-50%, -50%);
+}
+
+/* 按照片原始比例 3:2，轻柔衔接柔化底图露出的两条边。 */
+@media (min-aspect-ratio: 3/2) {
+  .ps-atmos-photo {
+    mask-image: linear-gradient(90deg, transparent, #000 1.4%, #000 98.6%, transparent);
+  }
+}
+
+@media (max-aspect-ratio: 3/2) {
+  .ps-atmos-photo {
+    inset-block-start: 44%;
+    transform: translate(-50%, -44%);
+    mask-image: linear-gradient(180deg, transparent, #000 12%, #000 97%, transparent);
+  }
 }
 
 .ps-atmos-market .ps-atmos-media {
@@ -281,14 +301,16 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 760px) {
-  .ps-atmos-discover .ps-atmos-media {
-    background-position: center 46%;
-  }
-
   .ps-atmos-scrim {
     background:
       radial-gradient(120% 90% at 50% 16%, rgba(10, 12, 15, 0.34), rgba(10, 12, 15, 0.8) 72%),
       linear-gradient(180deg, rgba(10, 12, 15, 0.95), rgba(10, 12, 15, 0.62) 32%, rgba(10, 12, 15, 0.66) 66%, rgba(10, 12, 15, 0.95));
   }
+}
+
+.ps-atmos-discover .ps-atmos-scrim {
+  background:
+    radial-gradient(ellipse at center, transparent 34%, rgba(10, 12, 15, .3)),
+    linear-gradient(180deg, rgba(10, 12, 15, .61), rgba(10, 12, 15, .23) 30%, rgba(10, 12, 15, .49));
 }
 </style>

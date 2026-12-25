@@ -3,16 +3,21 @@ import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, LoaderCircle, LockKeyhole
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { brand } from '../utils/brand'
+import { discoverReturnPath } from '../utils/discoverBudget'
 import { accountName, registerAccount, verifyAccount } from '../utils/account'
-import { signIn } from '../utils/session'
+import { sessionAuthEnabled, signIn } from '../utils/session'
+import { loginOrderSession, logoutOrderSession, registerSessionAccount, type OrderSessionUser } from '../services/api'
 import loginScene from '../assets/works/shanghai-night.jpg'
 
 const route = useRoute()
 const router = useRouter()
+const officePreview = ['127.0.0.1', 'localhost'].includes(location.hostname)
+  && ['5186', '5198'].includes(location.port)
 const mode = ref<'login' | 'register'>('login')
-/** 登录方式：验证码 / 密码。注册固定走验证码 + 设置密码 */
-const method = ref<'code' | 'password'>('code')
-const form = reactive({ name: '', phone: '', code: '', password: '', agree: false })
+const method = ref<'code' | 'password' | 'order'>('order')
+const showDemoMethods = !sessionAuthEnabled && route.query.demo === '1'
+const form = reactive({ name: '', username: '', phone: '', code: '', password: '', agree: false })
+const orderLogin = computed(() => method.value === 'order')
 const showPassword = ref(false)
 const error = ref('')
 const loading = ref(false)
@@ -21,16 +26,20 @@ let timer: number | undefined
 
 const title = computed(() => (mode.value === 'login' ? '回到拍社' : '第一次来拍社'))
 const subtitle = computed(() => {
-  if (mode.value === 'register') return '注册需要手机号和密码，资料之后可以再补。'
+  if (mode.value === 'register') return '填写手机号并设置密码。注册后可约拍，也可申请摄影师认证。'
+  if (orderLogin.value) return '用手机号和密码登录，继续看作品、约拍和管理你的资料。'
   return method.value === 'password' ? '用手机号和密码登录，下次不用再收验证码。' : '登录后继续看作品、约人、发需求。'
 })
 
 /** 验证码输入框是否出现：注册必用；登录看是否选了验证码方式 */
-const needCode = computed(() => mode.value === 'register' || method.value === 'code')
-const needPassword = computed(() => mode.value === 'register' || method.value === 'password')
+const needCode = computed(() => !orderLogin.value && (mode.value === 'register' || method.value === 'code'))
+const needPassword = computed(() => mode.value === 'register' || method.value !== 'code')
 
 const canSubmit = computed(() => {
-  if (form.phone.length !== 11 || !form.agree) return false
+  if (!form.agree) return false
+  if (orderLogin.value) return form.username.trim().length >= 3 && form.password.length >= 6
+    && (mode.value === 'login' || form.name.trim().length > 0)
+  if (form.phone.length !== 11) return false
   if (mode.value === 'register') return form.name.trim().length > 0 && form.code.length === 6 && form.password.length >= 6
   if (method.value === 'password') return form.password.length >= 6
   return form.code.length === 6
@@ -38,11 +47,13 @@ const canSubmit = computed(() => {
 
 function switchMode(next: 'login' | 'register') {
   mode.value = next
+  method.value = 'order'
   error.value = ''
 }
 
-function switchMethod(next: 'code' | 'password') {
+function switchMethod(next: 'code' | 'password' | 'order') {
   method.value = next
+  form.password = ''
   error.value = ''
 }
 
@@ -59,6 +70,22 @@ function sendCode() {
 
 async function submit() {
   if (loading.value) return
+  if (orderLogin.value) {
+    if (!canSubmit.value) { error.value = '请填写手机号和至少 6 位的密码，并同意用户协议。'; return }
+    error.value = ''
+    loading.value = true
+    try {
+      const account = mode.value === 'register'
+        ? await registerSessionAccount(form.name.trim(), form.username.trim(), form.password)
+        : await loginOrderSession(form.username.trim(), form.password)
+      finish(account.name, account)
+    } catch (failure) {
+      error.value = failure instanceof Error && failure.name !== 'TypeError' ? failure.message : '暂时无法登录，请重试。'
+    } finally {
+      loading.value = false
+    }
+    return
+  }
   if (!/^1\d{10}$/.test(form.phone)) { error.value = '手机号要 11 位、以 1 开头。'; return }
   if (mode.value === 'register' && form.password.length < 6) { error.value = '密码需要 6–20 位。'; return }
   if (mode.value === 'login' && method.value === 'password' && form.password.length < 6) { error.value = '密码至少 6 位。'; return }
@@ -68,6 +95,7 @@ async function submit() {
   error.value = ''
   loading.value = true
   try {
+    await logoutOrderSession().catch(() => undefined)
     if (mode.value === 'register') {
       const result = await registerAccount(form.phone, form.name, form.password)
       if (!result.ok) { error.value = result.reason; return }
@@ -86,12 +114,16 @@ async function submit() {
   }
 }
 
-function finish(name: string) {
-  signIn(name)
+function finish(name: string, account?: OrderSessionUser) {
+  signIn(name, '', account)
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  // 登录后先落到 /discover（不带 filter），让「选身份」先出现；
-  // 筛选弹窗由身份完成后的「要不要开始约拍」确认再打开，避免两个弹窗同时出现。
-  if (redirect && !redirect.startsWith('/discover')) router.replace(redirect)
+  // 登录后先落到作品流。筛选由用户在约拍页主动打开。
+  if (redirect && discoverReturnPath(redirect) === redirect) {
+    const target = router.resolve(redirect)
+    const query = { ...target.query }
+    delete query.filter
+    void router.replace({ name: 'discover', query })
+  } else if (redirect && /^\/(?![\/\\])/.test(redirect)) router.replace(redirect)
   else router.replace({ name: 'discover' })
 }
 
@@ -122,13 +154,18 @@ onBeforeUnmount(() => window.clearInterval(timer))
       </div>
 
       <header class="login-head">
-        <h2 id="login-title">{{ title }}</h2>
-        <p>{{ subtitle }}</p>
+        <h2 id="login-title">{{ officePreview ? '办公预览 · 独立账号' : title }}</h2>
+        <p v-if="officePreview" class="preview-login">
+          此处仅使用测试账号。请勿输入主站密码。
+          <a href="http://127.0.0.1:5173/discover">返回拍社主站</a>
+        </p>
+        <p v-else>{{ subtitle }}</p>
       </header>
 
-      <div v-if="mode === 'login'" class="login-method" role="tablist" aria-label="登录方式">
-        <button type="button" role="tab" :aria-selected="method === 'code'" :class="{ active: method === 'code' }" @click="switchMethod('code')">验证码登录</button>
-        <button type="button" role="tab" :aria-selected="method === 'password'" :class="{ active: method === 'password' }" @click="switchMethod('password')">密码登录</button>
+      <div v-if="showDemoMethods && mode === 'login'" class="login-method" role="tablist" aria-label="登录方式">
+        <button type="button" role="tab" :aria-selected="method === 'order'" :class="{ active: method === 'order' }" @click="switchMethod('order')">手机号登录</button>
+        <button type="button" role="tab" :aria-selected="method === 'code'" :class="{ active: method === 'code' }" @click="switchMethod('code')">演示验证码</button>
+        <button type="button" role="tab" :aria-selected="method === 'password'" :class="{ active: method === 'password' }" @click="switchMethod('password')">演示密码</button>
       </div>
 
       <form class="login-form" @submit.prevent="submit">
@@ -137,7 +174,11 @@ onBeforeUnmount(() => window.clearInterval(timer))
           <div><Smartphone :size="15" /><input v-model="form.name" type="text" autocomplete="nickname" placeholder="例如：小满" /></div>
         </label>
 
-        <label class="login-field">
+        <label v-if="orderLogin" class="login-field">
+          <span>手机号</span>
+          <div><Smartphone :size="15" /><input v-model="form.username" type="text" maxlength="64" autocomplete="username" placeholder="请输入手机号" /></div>
+        </label>
+        <label v-else class="login-field">
           <span>手机号</span>
           <div><Smartphone :size="15" /><input v-model="form.phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="11 位手机号" /></div>
         </label>
@@ -159,8 +200,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
               v-model="form.password"
               :type="showPassword ? 'text' : 'password'"
               :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
-              maxlength="20"
-              :placeholder="mode === 'register' ? '6–20 位，之后可以用它登录' : '6–20 位登录密码'"
+              :maxlength="orderLogin ? 128 : 20"
+              :placeholder="orderLogin ? '至少 6 位密码' : '6–20 位演示密码'"
             />
             <button
               class="login-eye"
@@ -188,7 +229,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
           <template v-else>{{ mode === 'login' ? '登录' : '注册并进入' }}<ArrowRight :size="17" /></template>
         </button>
 
-        <p class="login-note"><ShieldCheck :size="13" />演示环境：验证码任意 6 位即可；密码登录需要先在当前浏览器注册过。</p>
+        <p v-if="!orderLogin" class="login-note"><ShieldCheck :size="13" />演示模式只用于浏览。</p>
       </form>
     </section>
   </div>
@@ -227,6 +268,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
 .login-method button.active { color: #ffd9c9; background: rgba(233, 139, 107, .12); box-shadow: inset 0 0 0 1px rgba(233, 139, 107, .3); }
 .login-head h2 { margin: 0 0 8px; font-family: 'Noto Serif SC', 'Songti SC', serif; font-size: clamp(26px, 2.6vw, 34px); font-weight: 600; letter-spacing: -.02em; }
 .login-head p { margin: 0; color: #8c9aa0; font-size: 12px; }
+.login-head .preview-login, .preview-login a { color: #ffac85; }
+.preview-login a { text-decoration: underline; }
 .login-form { display: grid; gap: 13px; }
 .login-field { display: grid; gap: 7px; }
 .login-field > span { color: #8c9aa0; font-size: 11px; }

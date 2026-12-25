@@ -8,7 +8,8 @@
  * 否则同一份资料会出现两个真源。
  */
 
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
+import { session } from './session'
 
 export const GENDERS = ['不公开', '女', '男', '其他']
 export const AGE_RANGES = ['18–24', '25–30', '31–40', '40+']
@@ -28,12 +29,21 @@ export interface ProfileState {
   styles: string[]
   device: string
   availability: string
-  /** 是否允许匹配时参考年龄段与职业（默认开） */
+  /** 是否允许推荐时参考匹配资料（默认开） */
   matchProfile: boolean
+  /** 2026-12-16 客户匹配资料：生日只在本机用来推算星座与五行；匹配时随请求发给后端排序 */
+  birthday: string
+  zodiac: string
+  wuxing: string
+  /** 希望摄影师（或助理）是 I 人还是 E 人；空串=不限 */
+  preferPhotographerIE: string
+  /** 希望对方偏哪种拍摄沟通风格；空串=不限 */
+  preferCommStyle: string
   updatedAt: number
 }
 
 const STORAGE_KEY = 'paishe.profile.v1'
+const profileKey = () => session.orderAccountId ? STORAGE_KEY + '.' + session.orderAccountId : STORAGE_KEY
 
 const defaults: ProfileState = {
   gender: '不公开',
@@ -45,18 +55,38 @@ const defaults: ProfileState = {
   device: '',
   availability: '都行',
   matchProfile: true,
+  birthday: '',
+  zodiac: '',
+  wuxing: '',
+  preferPhotographerIE: '',
+  preferCommStyle: '',
   updatedAt: 0
 }
 
-function read(): ProfileState {
+function read(migrate = false): ProfileState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const key = profileKey()
+    let raw = localStorage.getItem(key)
+    // 只在首次加载有原会话的浏览器时迁移旧资料，不给后续登录的其他账号复用。
+    if (migrate && session.orderAccountId && !raw && !localStorage.getItem(STORAGE_KEY + '.migrated')) {
+      raw = localStorage.getItem(STORAGE_KEY)
+      if (raw) {
+        localStorage.setItem(key, raw)
+        localStorage.setItem(STORAGE_KEY + '.migrated', '1')
+        localStorage.removeItem(STORAGE_KEY)
+      }
+    }
     if (!raw) return { ...defaults }
     const parsed = JSON.parse(raw) as Partial<ProfileState>
     return {
       ...defaults,
       ...parsed,
       styles: Array.isArray(parsed.styles) ? parsed.styles.filter((item): item is string => typeof item === 'string') : [],
+      birthday: typeof parsed.birthday === 'string' ? parsed.birthday : '',
+      zodiac: typeof parsed.zodiac === 'string' ? parsed.zodiac : '',
+      wuxing: typeof parsed.wuxing === 'string' ? parsed.wuxing : '',
+      preferPhotographerIE: parsed.preferPhotographerIE === 'I' || parsed.preferPhotographerIE === 'E' ? parsed.preferPhotographerIE : '',
+      preferCommStyle: typeof parsed.preferCommStyle === 'string' ? parsed.preferCommStyle : '',
       updatedAt: Number(parsed.updatedAt) || 0
     }
   } catch {
@@ -64,11 +94,12 @@ function read(): ProfileState {
   }
 }
 
-export const profile = reactive<ProfileState>(read())
+export const profile = reactive<ProfileState>(read(true))
+watch(() => session.orderAccountId, () => Object.assign(profile, read()), { flush: 'sync' })
 
 function persist() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile))
+    localStorage.setItem(profileKey(), JSON.stringify(profile))
   } catch {
     /* 隐私模式写不进去，不影响本次会话 */
   }

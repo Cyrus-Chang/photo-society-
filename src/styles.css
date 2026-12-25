@@ -133,6 +133,7 @@
 }
 
 .app-shell.doc-shell .page-wrap { background: transparent; }
+.app-shell.doc-shell:has(.ps-wallpaper) .page-wrap { position: relative; }
 
 /* 白字压珊瑚只有 2.55:1，深色页统一改成深字压珊瑚（6.58:1），与 market 页一致 */
 .app-shell.doc-shell .button-primary { color: #1b2225; }
@@ -4093,6 +4094,7 @@ html:has(.spiral-page) { scroll-snap-type: none; }
 .home-back {
   display: inline-flex; align-items: center; gap: 6px;
   margin-left: 18px; padding: 0 12px; min-height: 34px;
+  background: transparent;
   border: 1px solid var(--ps-line, rgba(238,242,245,.14)); border-radius: 999px;
   color: var(--ps-ink-2, rgba(238,242,245,.74));
   font-size: 12px; letter-spacing: .02em; white-space: nowrap;
@@ -4895,3 +4897,79 @@ select {
 
 
 
+
+/* ===================================================================
+   2026-11-17 · 接拍详情弹层的按钮
+   根因：.post-dialog-primary 在 styles.css 里从来没有定义过，那个按钮只拿到了
+   .ps-publish 的「链接式」样式；.ps-publish 没写 background（它本来是给 <router-link> 用的），
+   于是 <button> 露出浏览器默认的浅色按钮底 —— 截图里那个看不见字的"白块"就是它。
+   =================================================================== */
+button.ps-publish { background: transparent; }
+.post-dialog-actions .post-dialog-primary {
+  background: var(--ps-accent);
+  border: 0;
+  color: #1b1410;
+  font-weight: 600;
+  padding: 0 16px;
+}
+.post-dialog-actions .post-dialog-primary:hover { background: #f0a184; }
+.post-dialog-actions .text-button { color: rgba(238, 242, 245, .62); }
+/* ===================================================================
+   2026-12-16 · 接拍单行筛选条 + 找摄影助理帖
+   单行：标题 | 类型 题材 城市 日期 时段 预算 排序 | 搜索 发布需求
+   窄屏整行横向滚动，不折行。
+   =================================================================== */
+.market-page.ps-market .market-toolbar {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0 12px;
+  overflow: visible;
+}
+.market-page.ps-market .market-toolbar::-webkit-scrollbar { display: none; }
+.market-page.ps-market .market-toolbar .market-title { flex: 0 0 auto; margin: 0; white-space: nowrap; }
+.market-page.ps-market .market-toolbar .ps-filter-row { flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+.market-page.ps-market .market-toolbar .toolbar-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+}
+.market-page.ps-market .market-toolbar .compact-search {
+  width: 140px;
+  min-height: 38px;
+  padding-bottom: 0;
+  align-items: center;
+}
+.market-page.ps-market .ps-filterbar { flex-wrap: wrap; }
+.market-page.ps-market .ps-chip-btn {
+  gap: 6px;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  letter-spacing: 0;
+  transition: border-color .18s ease, color .18s ease;
+}
+.market-page.ps-market .ps-chip-btn:hover { border-color: rgba(233, 139, 107, .55); color: #ffd9c9; }
+.market-page.ps-market .ps-chip-btn svg { flex: 0 0 auto; opacity: .7; }
+.market-page.ps-market .market-post-card.ps-row--assistant .ps-aside-rule--assist {
+  background: linear-gradient(180deg, rgba(233, 139, 107, .85), transparent 82%);
+}
+.market-page.ps-market .ps-kind-assist { color: #f0a48f; }
+.market-page.ps-market .post-category { color: var(--ps-ink-2, rgba(238, 242, 245, .78)); }
+
+@media (max-width: 720px) {
+  .market-page.ps-market .market-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+  }
+  .market-page.ps-market .market-toolbar .ps-filter-row { grid-area: 2 / 1 / 3 / -1; }
+  .market-page.ps-market .market-toolbar .compact-search { width: 150px; min-width: 0; }
+  .market-page.ps-market .market-toolbar .compact-search input { min-width: 0; }
+  .market-page.ps-market .market-toolbar .toolbar-actions { justify-content: flex-end; min-width: 0; }
+  .market-page.ps-market .market-toolbar .ps-publish { white-space: nowrap; }
+}

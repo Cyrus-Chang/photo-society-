@@ -5,7 +5,7 @@ const props = withDefaults(defineProps<{
   open: boolean
   labelledBy?: string
   closeOnBackdrop?: boolean
-  size?: 'md' | 'lg' | 'xl'
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'camera'
 }>(), {
   closeOnBackdrop: true,
   size: 'md'
@@ -71,7 +71,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="p-modal">
-      <div v-if="open" class="p-modal" @click.self="onBackdrop">
+      <div v-if="open" class="p-modal" :class="{ 'camera-scene': size === 'camera' }" @click.self="onBackdrop">
         <div ref="panel" class="p-modal-panel" :class="`is-${size}`" role="dialog" aria-modal="true" :aria-labelledby="labelledBy" tabindex="-1">
           <slot />
         </div>
@@ -100,12 +100,16 @@ onBeforeUnmount(() => {
   padding: 30px;
   outline: none;
 }
+.p-modal-panel.is-sm { width: min(410px, 100%); padding: clamp(16px, 5vw, 24px); }
+.p-modal.camera-scene { align-items: center; background: radial-gradient(ellipse at 50% 37%, #3a3836e8, #090c11f7 76%); }
+.p-modal-panel.is-camera { width: min(850px, 100%); padding: 8px; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .p-modal-panel.is-lg { width: min(760px, 100%); }
 /* 筛选弹窗的两栏（条件 + 风格泡泡）需要更宽；只加档位，不动 md / lg 的既有宽度 */
 .p-modal-panel.is-xl { width: min(1000px, 100%); max-height: min(92vh, 900px); padding: 32px 34px; }
 .p-modal-enter-active, .p-modal-leave-active { transition: opacity .28s cubic-bezier(.2, .8, .2, 1); }
 .p-modal-enter-active .p-modal-panel, .p-modal-leave-active .p-modal-panel { transition: transform .34s cubic-bezier(.2, .8, .2, 1), opacity .28s ease; }
 .p-modal-enter-from, .p-modal-leave-to { opacity: 0; }
+.p-modal-leave-active { pointer-events: none; }
 .p-modal-enter-from .p-modal-panel, .p-modal-leave-to .p-modal-panel { transform: translateY(18px) scale(.97); opacity: 0; }
 @media (max-width: 620px) {
   .p-modal { padding: 12px; align-items: end; }

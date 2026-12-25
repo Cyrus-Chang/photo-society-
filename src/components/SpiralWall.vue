@@ -135,6 +135,12 @@ function render() {
     const t = Math.min(1, Math.abs(yDown) / (H / 2))
     const blur = blurMax ? Math.min(blurMax, t * t * blurMax) : 0
 
+    // 只预取视野附近的卡片，旋转或拖动接近时再请求图片。
+    if (Math.abs(yDown) < H * 0.8) {
+      const img = el.querySelector<HTMLImageElement>('img[data-src]')
+      if (img?.dataset.src) { img.src = img.dataset.src; img.removeAttribute('data-src') }
+    }
+
     el.style.transform = `translate3d(${x.toFixed(2)}px, ${yDown.toFixed(2)}px, ${z.toFixed(2)}px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) scale(${sc.toFixed(3)})`
     // 介绍态：墙压暗，只留一点轮廓（切换作品靠滚轮/方向键，不靠点背景卡片）
     el.style.opacity = isSelected.value ? (front ? Math.min(op, 0.28) : op * 0.22).toFixed(3) : op.toFixed(3)
@@ -294,7 +300,7 @@ onBeforeUnmount(() => {  window.cancelAnimationFrame(raf)
         :aria-label="`打开作品介绍：${item.title}`"
         @click.stop="onCardClick(index)"
       >
-        <img :src="item.image" :alt="item.title" loading="eager" decoding="async" draggable="false" />
+        <img :data-src="item.image" :alt="item.title" decoding="async" draggable="false" />
         <span class="sw-card-shade" />
         <span class="sw-card-index">{{ String(index + 1).padStart(2, '0') }}</span>
       </button>

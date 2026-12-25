@@ -2,7 +2,7 @@
 import { nextTick, ref, watch } from 'vue'
 import { ArrowUp, Send, Sparkles } from 'lucide-vue-next'
 import BaseModal from './BaseModal.vue'
-import { replyChat, type ChatContext, type ChatTurn } from '../services/api'
+import { replyChat, type ChatContext, type ChatReplyMode, type ChatTurn } from '../services/api'
 
 /**
  * AI 约拍对话框（2026-11-16，第七轮 P0）
@@ -29,11 +29,19 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (event: 'close'): void }>()
 
-const turns = ref<ChatTurn[]>([])
+type ChatMessage = ChatTurn & ({ role: 'user' } | { role: 'assistant'; source: ChatReplyMode })
+
+const SOURCE_LABELS: Record<ChatReplyMode, string> = {
+  model: '模型回复',
+  fallback: '模板回复',
+  guard: '已拦截无依据数字，改用模板',
+  unknown: '回复来源未识别'
+}
+
+const turns = ref<ChatMessage[]>([])
 const draft = ref('')
 const busy = ref(false)
 const error = ref('')
-const mode = ref('')
 const started = ref(false)
 const scroller = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLInputElement | null>(null)
@@ -67,10 +75,9 @@ async function ask(text: string) {
       persona: props.persona,
       mode: props.mode || 'chat',
       context,
-      history: turns.value.slice(-8)
+      history: turns.value
     })
-    mode.value = result.mode
-    turns.value.push({ role: 'assistant', content: result.reply })
+    turns.value.push({ role: 'assistant', content: result.reply, source: result.mode })
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'AI 回复失败'
   } finally {
@@ -108,9 +115,11 @@ watch(() => props.open, async (open) => {
           <p class="ps-chat-kicker">AI 助手 · 先替你起个头</p>
           <h2 id="chat-sheet-title">{{ title || `和 ${name} 聊两句` }}</h2>
         </div>
-        <span class="ps-chat-badge" :class="{ 'is-fallback': mode === 'fallback' }">
+        <!-- 2026-11-17 用户：把「本地小模型回复」这种技术标签直接写在界面上，对比赛是掉分，
+             而且暴露实现细节。这里只保留「这是 AI 起草、要本人确认」这一层必要说明。 -->
+        <span class="ps-chat-badge">
           <Sparkles :size="13" aria-hidden="true" />
-          {{ mode === 'model' ? '本地小模型回复' : mode === 'fallback' ? '人设模板回复' : 'AI 代写' }}
+          AI 起草 · 需本人确认
         </span>
       </header>
 
@@ -123,7 +132,10 @@ watch(() => props.open, async (open) => {
           :class="turn.role === 'user' ? 'is-me' : 'is-them'"
         >
           <span v-if="turn.role === 'assistant'" class="ps-chat-avatar" aria-hidden="true">{{ name.slice(0, 1) }}</span>
-          <p class="ps-chat-bubble">{{ turn.content }}</p>
+          <div class="ps-chat-bubble">
+            <span v-if="turn.role === 'assistant'" class="ps-chat-source">{{ SOURCE_LABELS[turn.source] }}</span>
+            <p class="ps-chat-content">{{ turn.content }}</p>
+          </div>
         </div>
         <div v-if="busy" class="ps-chat-row is-them">
           <span class="ps-chat-avatar" aria-hidden="true">{{ name.slice(0, 1) }}</span>
@@ -206,11 +218,6 @@ watch(() => props.open, async (open) => {
   white-space: nowrap;
 }
 
-.ps-chat-badge.is-fallback {
-  border-color: rgba(224, 178, 92, .42);
-  color: #e0b25c;
-}
-
 .ps-chat-log {
   display: grid;
   gap: 10px;
@@ -258,6 +265,18 @@ watch(() => props.open, async (open) => {
   color: #eef2f5;
   font-size: 14px;
   line-height: 1.62;
+}
+
+.ps-chat-source {
+  display: block;
+  margin-bottom: 4px;
+  color: rgba(238, 242, 245, .68);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ps-chat-content {
+  margin: 0;
   white-space: pre-wrap;
 }
 

@@ -20,6 +20,14 @@ export function resolveWorkImage(imageUrl: string) {
   return localWorkUrl(imageUrl.slice('/works/'.length))
 }
 
+/**
+ * public/works/** 下的本地副本（2026-11-17）。
+ * 服务端校验公开图片的旧站内地址。
+ */
+export function publicWorkUrl(path: string) {
+  return `/works/${String(path).replace(/^\/?works\//, '')}`
+}
+
 /** 螺旋照片墙图片（src/assets/spirals/*.webp） */
 export function spiralUrl(filename: string) {
   return spiralAssets[`../assets/spirals/${filename}`] ?? ''

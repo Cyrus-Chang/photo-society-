@@ -7,8 +7,10 @@ const props = defineProps<{ post: MarketPost; index?: number }>()
 // 2026-11-16 用户：点「查看详情」点不开。整行可点，交给页面开详情弹层。
 const emit = defineEmits<{ (event: 'open', post: MarketPost): void }>()
 
-const kindLabel = (kind: MarketPost['kind']) => ({ requirement: '需求帖', availability: '档期帖', companion: '搭子帖' }[kind])
-const dateText = computed(() => props.post.date.replace(' 月 ', '/').replace(' 日', ''))
+const kindLabel = (kind: MarketPost['kind']) => ({ requirement: '需求帖', assistant: '招助理帖', availability: '档期帖', companion: '搭子帖' }[kind])
+const dateText = computed(() => /^\d{4}-\d{2}-\d{2}$/.test(props.post.date)
+  ? `${Number(props.post.date.slice(5, 7))}/${Number(props.post.date.slice(8, 10))}`
+  : props.post.date.replace(' 月 ', '/').replace(' 日', ''))
 const modeText = computed(() => (props.post.mode === 'pure-companion' ? '纯搭子' : '顺路带拍'))
 </script>
 
@@ -30,6 +32,11 @@ const modeText = computed(() => (props.post.mode === 'pure-companion' ? '纯搭�
         <span class="ps-kind-mark">NEED</span>
         <span class="ps-aside-date">{{ dateText }}</span>
       </template>
+      <template v-else-if="post.kind === 'assistant'">
+        <span class="ps-aside-rule ps-aside-rule--assist" />
+        <span class="ps-kind-mark ps-kind-assist">ASSIST</span>
+        <span class="ps-aside-date">{{ dateText }}</span>
+      </template>
       <template v-else-if="post.kind === 'availability'">
         <span class="ps-slot-rule" />
         <span class="ps-aside-date">{{ dateText }}</span>
@@ -46,10 +53,14 @@ const modeText = computed(() => (props.post.mode === 'pure-companion' ? '纯搭�
 
     <div class="ps-row-main">
       <div class="post-heading"><h3>{{ post.title }}</h3></div>
-      <p class="post-meta"><span>{{ post.location }}</span><span class="ps-meta-sep" aria-hidden="true">·</span><span>{{ post.time }}</span></p>
+      <p class="post-meta">
+        <span>{{ post.city }} · {{ post.location }}</span>
+        <template v-if="post.category"><span class="ps-meta-sep" aria-hidden="true">·</span><span class="post-category">{{ post.category }}</span></template>
+        <span class="ps-meta-sep" aria-hidden="true">·</span><span>{{ post.time }}</span>
+      </p>
       <p class="post-description">{{ post.description }}</p>
       <div class="post-footer">
-        <div class="post-author"><img :src="post.avatar" :alt="post.author" /><span>{{ post.author }}</span></div>
+        <div class="post-author"><img v-if="post.avatar" :src="post.avatar" alt="" /><span>{{ post.author }}</span></div>
         <span v-if="post.budget" class="post-budget">{{ post.budget }}</span>
         <span v-if="post.spots" class="post-spots"><UsersRound :size="13" aria-hidden="true" />{{ post.spots }}</span>
         <span class="post-status">{{ post.status }}</span>

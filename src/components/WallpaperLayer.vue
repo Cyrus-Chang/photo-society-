@@ -1,16 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { personalize, wallpaperStyle } from '../utils/personalize'
+import type { PublishedWallpaper } from '../types'
+import { wallpaperStyle, type WallpaperChoice } from '../utils/personalize'
 
-/**
- * 全局壁纸层（2026-11-16 用户选「全局一张 / 本机存」）。
- *
- * 只挂一次：App.vue 里按路由判断，只在个人信息 / 摄影工作台 / 我的约拍出现。
- * 铺满视口、压在内容下面；暗角保证正文可读。没设壁纸时整层不渲染。
- * 组件本身不写 localStorage，状态在 utils/personalize.ts。
- */
-
-const style = computed(() => wallpaperStyle(personalize.wallpaper))
+const props = defineProps<{ wallpaper: WallpaperChoice | PublishedWallpaper }>()
+const style = computed(() => wallpaperStyle(props.wallpaper))
 </script>
 
 <template>

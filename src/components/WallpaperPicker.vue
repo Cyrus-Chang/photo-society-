@@ -9,14 +9,10 @@ import {
   personalize,
   setWallpaper,
   wallpaperPickerOpen,
+  type WallpaperChoice,
   type WallpaperPreset
 } from '../utils/personalize'
-
-/**
- * 壁纸选择器（2026-11-16 用户：内置图库 + 自己上传，全局一张）。
- * 只挂在 App.vue 一次；三个页面通过 openWallpaperPicker() 打开。
- * 选完立即生效并写入本机 localStorage；写不进去就回滚并如实报错。
- */
+import { isCertifiedPhotographer } from '../utils/session'
 
 const busy = ref(false)
 const error = ref('')
@@ -37,14 +33,17 @@ function presetStyle(preset: WallpaperPreset) {
   return { backgroundImage: preset.kind === 'gradient' ? preset.value : `url("${preset.value}")` }
 }
 
-function apply(id: string) {
+async function saveChoice(getChoice: () => WallpaperChoice | Promise<WallpaperChoice>) {
+  if (busy.value) return
   error.value = ''
-  if (!setWallpaper({ kind: 'preset', id })) error.value = '本机写不进去（可能是隐私模式或存储满了），这张壁纸只在这次会话里生效。'
-}
-
-function reset() {
-  error.value = ''
-  if (!setWallpaper(null)) error.value = '本机写不进去，恢复默认只在这次会话里生效。'
+  busy.value = true
+  try {
+    if (!await setWallpaper(await getChoice())) error.value = '浏览器存储空间不足，无法保存壁纸。'
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '壁纸暂时无法保存，请重试。'
+  } finally {
+    busy.value = false
+  }
 }
 
 async function onFile(event: Event) {
@@ -52,18 +51,7 @@ async function onFile(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
-  error.value = ''
-  busy.value = true
-  try {
-    const dataUrl = await fileToCompressedDataUrl(file, { maxEdge: 1920, quality: 0.8 })
-    if (!setWallpaper({ kind: 'custom', dataUrl })) {
-      error.value = '这张图压完还是太大，本机存不下；换一张小一点的。'
-    }
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : '这张图没有处理成功，换一张试试'
-  } finally {
-    busy.value = false
-  }
+  await saveChoice(async () => ({ kind: 'custom', dataUrl: await fileToCompressedDataUrl(file, { maxEdge: 1920, quality: 0.8 }) }))
 }
 </script>
 
@@ -72,7 +60,7 @@ async function onFile(event: Event) {
     <div class="wp">
       <span class="wp-kicker">PERSONAL / WALLPAPER</span>
       <h2 id="wp-title">换一张壁纸</h2>
-      <p class="wp-copy">一张，用在个人信息、摄影工作台和我的约拍。只保存在这台设备，换设备或清缓存会回到默认。</p>
+      <p class="wp-copy">{{ isCertifiedPhotographer ? '选好的壁纸会同步到你的公开主页。' : '用在个人信息和我的约拍，保存在当前浏览器。' }}</p>
 
       <div class="wp-grid">
         <button
@@ -82,7 +70,8 @@ async function onFile(event: Event) {
           :class="{ 'is-active': isActive(preset.id) }"
           type="button"
           :aria-pressed="isActive(preset.id)"
-          @click="apply(preset.id)"
+          :disabled="busy"
+          @click="saveChoice(() => ({ kind: 'preset', id: preset.id }))"
         >
           <span class="wp-thumb" :style="presetStyle(preset)">
             <Check v-if="isActive(preset.id)" :size="14" aria-hidden="true" />
@@ -90,9 +79,9 @@ async function onFile(event: Event) {
           <span class="wp-meta"><strong>{{ preset.name }}</strong><small>{{ preset.note }}</small></span>
         </button>
 
-        <button class="wp-tile" :class="{ 'is-active': isCustomActive() }" type="button" :aria-pressed="isCustomActive()" @click="uploadInput?.click()">
+        <button class="wp-tile" :class="{ 'is-active': isCustomActive() }" type="button" :aria-pressed="isCustomActive()" :disabled="busy" @click="uploadInput?.click()">
           <span class="wp-thumb wp-thumb--empty"><Upload :size="18" aria-hidden="true" /></span>
-          <span class="wp-meta"><strong>{{ busy ? '正在处理…' : '上传自己的图' }}</strong><small>自动裁到长边 1920 · 只存本机</small></span>
+          <span class="wp-meta"><strong>{{ busy ? '正在处理…' : '上传自己的图' }}</strong><small>长边最长 1920 像素</small></span>
         </button>
       </div>
 
@@ -101,7 +90,7 @@ async function onFile(event: Event) {
       <p v-if="error" class="wp-error" role="status">{{ error }}</p>
 
       <div class="wp-foot">
-        <button class="wp-reset" type="button" @click="reset"><RotateCcw :size="14" aria-hidden="true" />恢复默认（不设壁纸）</button>
+        <button class="wp-reset" type="button" :disabled="busy" @click="saveChoice(() => null)"><RotateCcw :size="14" aria-hidden="true" />恢复默认</button>
         <button class="wp-done" type="button" @click="closeWallpaperPicker">好了</button>
       </div>
     </div>

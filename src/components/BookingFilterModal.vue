@@ -2,7 +2,6 @@
 import {
   CalendarDays,
   ChevronDown,
-  LoaderCircle,
   MapPin,
   Sparkles,
   Volume2,
@@ -12,11 +11,24 @@ import {
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
+import { UNRESTRICTED_WORKS_CITY } from '../data/mock'
 import { playPop } from '../utils/popSound'
-import type { FilterPayload } from '../types'
+import type { BillingUnit, BudgetFilter, BudgetStatus, FilterPayload } from '../types'
+import { validateBudget } from '../utils/discoverBudget'
+import { currentMatchProfile } from '../utils/matchProfile'
 
-const props = defineProps<{ open: boolean; initial?: Partial<FilterPayload> }>()
-const emit = defineEmits<{ (event: 'close'): void; (event: 'submit', payload: FilterPayload): void }>()
+const props = defineProps<{
+  open: boolean
+  initial?: Partial<FilterPayload>
+  budgetStatus: BudgetStatus
+  budgetInitial?: { min: string; max: string; billingUnit: BillingUnit }
+  budgetPreference?: string
+}>()
+const emit = defineEmits<{
+  close: []
+  submit: [payload: FilterPayload, original: FilterPayload, budget?: BudgetFilter]
+  signIn: []
+}>()
 
 /* ---------------------------------------------------------------- 选项数据 */
 
@@ -35,7 +47,7 @@ const CITY_AREAS: Record<string, string> = {
   武汉: '江滩 / 昙华林',
   厦门: '鼓浪屿 / 沙坡尾'
 }
-const cities = Object.keys(CITY_AREAS)
+const cities = [UNRESTRICTED_WORKS_CITY, ...Object.keys(CITY_AREAS)]
 
 const slots = ['清晨', '上午', '午后', '黄昏', '夜晚']
 const types = ['人像', '情侣 / 朋友', '旅拍', '活动记录', '主题创作']
@@ -82,19 +94,21 @@ const dayOptions = Array.from({ length: 14 }, (_, index) => {
 
 /* ---------------------------------------------------------------- 表单状态 */
 
-const form = reactive<FilterPayload>({
+const defaultForm = (): FilterPayload => ({
   date: isoOf(dayFromNow(1)),
   slot: '黄昏',
   city: '西安',
   address: CITY_AREAS['西安'],
-  budgetMin: 0,
-  budgetMax: 900,
   type: '人像',
   styles: ['夜景'],
   ai: true
 })
+const form = reactive<FilterPayload>(defaultForm())
+let original = defaultForm()
+const hasProfile = computed(() => Object.values(currentMatchProfile() ?? {}).some(Boolean))
+const budgetDraft = reactive({ min: '', max: '', billingUnit: 'session' as BillingUnit })
+const budgetError = ref('')
 
-const submitting = ref(false)
 const customDate = ref(false)
 const customDateInput = ref<HTMLInputElement | null>(null)
 
@@ -147,7 +161,9 @@ function closeCity(refocus = false) {
 
 function pickCity(name: string) {
   const previousDefault = CITY_AREAS[form.city] ?? ''
-  if (!form.address.trim() || form.address === previousDefault) form.address = CITY_AREAS[name] ?? ''
+  if (name === UNRESTRICTED_WORKS_CITY || !form.address.trim() || form.address === previousDefault) {
+    form.address = CITY_AREAS[name] ?? ''
+  }
   form.city = name
   closeCity(true)
 }
@@ -182,54 +198,10 @@ function onCityBlur(event: FocusEvent) {
   cityOpen.value = false
 }
 
-/* ---------------------------------------------------------------- 预算双轨 */
-
-const BUDGET_MIN = 0
-const BUDGET_MAX = 3000
-const BUDGET_STEP = 50
-
-const budgetPresets = [
-  { label: '不限', min: 0, max: 3000 },
-  { label: '¥ 800 内', min: 0, max: 800 },
-  { label: '¥ 800–1500', min: 800, max: 1500 },
-  { label: '¥ 1500 起', min: 1500, max: 3000 }
-]
-
-const budgetMin = computed({
-  get: () => form.budgetMin,
-  set: (value: number) => {
-    form.budgetMin = Math.max(BUDGET_MIN, Math.min(Number(value) || 0, form.budgetMax))
-  }
-})
-const budgetMax = computed({
-  get: () => form.budgetMax,
-  set: (value: number) => {
-    form.budgetMax = Math.min(BUDGET_MAX, Math.max(Number(value) || 0, form.budgetMin))
-  }
-})
-
-const budgetFill = computed(() => ({
-  left: `${(form.budgetMin / BUDGET_MAX) * 100}%`,
-  width: `${((form.budgetMax - form.budgetMin) / BUDGET_MAX) * 100}%`
-}))
-const budgetTicks = [0, 500, 1000, 1500, 2000, 2500, 3000]
-const minThumbZ = computed(() => (form.budgetMax - form.budgetMin < 300 ? 6 : 3))
-
-function setBudgetRange(range: { min: number; max: number }) {
-  form.budgetMin = range.min
-  form.budgetMax = range.max
-}
-
-function onRailClick(event: MouseEvent) {
-  const target = event.currentTarget as HTMLElement
-  const rect = target.getBoundingClientRect()
-  if (!rect.width) return
-  const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
-  const value = Math.round((ratio * BUDGET_MAX) / BUDGET_STEP) * BUDGET_STEP
-  const toMin = Math.abs(value - form.budgetMin)
-  const toMax = Math.abs(value - form.budgetMax)
-  if (toMin < toMax) budgetMin.value = value
-  else budgetMax.value = value
+function clearBudgetDraft() {
+  budgetDraft.min = ''
+  budgetDraft.max = ''
+  budgetError.value = ''
 }
 
 /* ---------------------------------------------------------------- 风格泡泡 */
@@ -314,30 +286,31 @@ function clearStyles() {
 
 /* ---------------------------------------------------------------- 提交 */
 
-let popTimer = 0
-
 watch(() => props.open, (open) => {
   cityOpen.value = false
   customDate.value = false
   if (!open) return
-  submitting.value = false
-  if (props.initial) Object.assign(form, props.initial)
-})
+  original = { ...defaultForm(), ...props.initial }
+  Object.assign(form, original, { styles: [...original.styles] })
+  Object.assign(budgetDraft, { min: '', max: '', billingUnit: 'session' }, props.budgetInitial)
+  budgetError.value = ''
+}, { immediate: true })
 
 onMounted(() => document.addEventListener('pointerdown', onDocumentPointer))
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointer)
-  window.clearTimeout(popTimer)
 })
 
 function submit() {
-  if (submitting.value) return
-  submitting.value = true
-  popTimer = window.setTimeout(() => {
-    submitting.value = false
-    emit('submit', { ...form, styles: [...form.styles] })
-  }, 720)
+  const min = budgetDraft.min.trim() || undefined
+  const max = budgetDraft.max.trim() || undefined
+  const budget = props.budgetStatus === 'available' && (min !== undefined || max !== undefined)
+    ? validateBudget(min, max, 'CNY', budgetDraft.billingUnit) : {}
+  budgetError.value = budget.error ?? ''
+  if (budget.error) return
+  emit('submit', { ...form, styles: [...form.styles] }, original, budget.filter)
 }
+
 </script>
 
 <template>
@@ -426,7 +399,7 @@ function submit() {
                 </div>
                 <label class="place-input">
                   <span class="sr-only">具体地点或集合点</span>
-                  <input v-model="form.address" type="text" placeholder="具体地点 / 集合点" />
+                  <input v-model="form.address" :disabled="form.city === UNRESTRICTED_WORKS_CITY" type="text" placeholder="具体地点 / 集合点" />
                 </label>
               </div>
             </section>
@@ -435,50 +408,19 @@ function submit() {
               <div class="brief-sec-head">
                 <span class="brief-index">03</span>
                 <h3><Wallet :size="12" />预算区间</h3>
-                <span class="brief-current">拖两端 · 最低 ¥0</span>
+                <span class="brief-current">人民币 CNY</span>
               </div>
-              <div class="budget-presets" role="group" aria-label="预算快捷选择">
-                <button
-                  v-for="preset in budgetPresets"
-                  :key="preset.label"
-                  type="button"
-                  :class="{ active: form.budgetMin === preset.min && form.budgetMax === preset.max }"
-                  @click="setBudgetRange(preset)"
-                >{{ preset.label }}</button>
-              </div>
-              <div class="range-wrap">
-                <div class="range-track" @click="onRailClick">
-                  <span class="range-rail" />
-                  <span class="range-fill" :style="budgetFill" />
-                  <i v-for="tick in budgetTicks" :key="tick" class="range-tick" :style="{ left: `${(tick / BUDGET_MAX) * 100}%` }" />
-                  <input
-                    v-model.number="budgetMin"
-                    class="range-input"
-                    type="range"
-                    :min="BUDGET_MIN"
-                    :max="BUDGET_MAX"
-                    :step="BUDGET_STEP"
-                    aria-label="最低预算"
-                    :aria-valuetext="`${form.budgetMin} 元`"
-                    :style="{ zIndex: minThumbZ }"
-                  />
-                  <input
-                    v-model.number="budgetMax"
-                    class="range-input"
-                    type="range"
-                    :min="BUDGET_MIN"
-                    :max="BUDGET_MAX"
-                    :step="BUDGET_STEP"
-                    aria-label="最高预算"
-                    :aria-valuetext="`${form.budgetMax} 元`"
-                  />
-                </div>
-                <div class="range-readout">
-                  <span><small>最低</small><b>¥ {{ form.budgetMin }}</b></span>
-                  <i class="range-dash" />
-                  <span><small>最高</small><b>¥ {{ form.budgetMax }}</b></span>
-                </div>
-              </div>
+              <p v-if="budgetPreference" class="budget-note">预算偏好 {{ budgetPreference }} · 未参与筛选</p>
+              <fieldset class="budget-fields" aria-label="预算区间" :disabled="budgetStatus !== 'available'">
+                <label>最低预算<input v-model="budgetDraft.min" inputmode="decimal" placeholder="不限" maxlength="12" :aria-invalid="!!budgetError" @input="budgetError = ''" /></label>
+                <label>最高预算<input v-model="budgetDraft.max" inputmode="decimal" placeholder="不限" maxlength="12" :aria-invalid="!!budgetError" @input="budgetError = ''" /></label>
+                <label>计价单位<select v-model="budgetDraft.billingUnit" @change="budgetError = ''"><option value="session">元／次</option><option value="hour">元／小时</option></select></label>
+                <button class="brief-link" type="button" @click="clearBudgetDraft">清空预算</button>
+              </fieldset>
+              <p v-if="budgetError" class="budget-error" role="alert">{{ budgetError }}</p>
+              <p v-if="budgetStatus === 'available'" class="budget-note">包含上下限。面议、未知报价和仅有起价的作品不进入结果。</p>
+              <p v-else-if="budgetStatus === 'auth_required'" class="budget-note"><button type="button" class="brief-link" @click="emit('signIn')">用拍社账号登录</button>后可按报价筛选。</p>
+              <p v-else class="budget-note">暂无可用于预算筛选的报价。</p>
             </section>
 
             <section class="brief-sec">
@@ -547,7 +489,7 @@ function submit() {
               <span class="brief-ai-track"><i /></span>
               <span class="brief-ai-copy">
                 <strong>接受 AI 推荐</strong>
-                <small>在条件之外，参考作品风格给出一小段推荐理由。</small>
+                <small>{{ !form.ai ? '本次不使用个人匹配偏好。' : hasProfile ? '已读取个人资料中的匹配偏好，结合作品风格推荐。' : '根据本次条件与作品风格推荐。' }}</small>
               </span>
             </label>
           </section>
@@ -560,10 +502,9 @@ function submit() {
             <span v-if="form.styles.length">· {{ form.styles.length }} 个风格</span>
           </div>
           <button class="brief-ghost" type="button" @click="emit('close')">先不筛选</button>
-          <button class="brief-submit" type="submit" :disabled="submitting">
-            <LoaderCircle v-if="submitting" class="spin" :size="16" />
-            <Sparkles v-else :size="16" />
-            {{ submitting ? '正在匹配…' : '看看谁刚好有空' }}
+          <button class="brief-submit" type="submit">
+            <Sparkles :size="16" />
+            看看谁刚好有空
           </button>
         </div>
       </form>
@@ -698,8 +639,7 @@ function submit() {
 
 .slot-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .slot-chip,
-.type-chips button,
-.budget-presets button {
+.type-chips button {
   min-height: 44px;
   padding: 0 12px;
   border-radius: 999px;
@@ -711,11 +651,9 @@ function submit() {
   transition: border-color .18s ease, background .18s ease, color .18s ease;
 }
 .slot-chip:hover,
-.type-chips button:hover,
-.budget-presets button:hover { border-color: rgba(233, 139, 107, .45); color: #f3d9cd; }
+.type-chips button:hover { border-color: rgba(233, 139, 107, .45); color: #f3d9cd; }
 .slot-chip.active,
-.type-chips button.active,
-.budget-presets button.active { border-color: rgba(233, 139, 107, .72); background: rgba(233, 139, 107, .14); color: #ffd9c9; }
+.type-chips button.active { border-color: rgba(233, 139, 107, .72); background: rgba(233, 139, 107, .14); color: #ffd9c9; }
 
 /* 城市 + 地址 */
 .place-row { display: flex; gap: 8px; align-items: stretch; }
@@ -799,91 +737,32 @@ function submit() {
 .place-input input::placeholder { color: rgba(238, 242, 245, .46); }
 
 /* 预算 */
-.budget-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
-.budget-presets button { padding: 0 4px; font-size: 9.5px; white-space: nowrap; }
-
-.range-wrap { margin-top: 8px; }
-.range-track {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 44px;
-  cursor: pointer;
-  touch-action: none;
-}
-.range-rail {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(238, 242, 245, .13);
-}
-.range-fill {
-  position: absolute;
-  height: 4px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #f4a688, #e9896b);
-  box-shadow: 0 0 16px rgba(233, 139, 107, .32);
-}
-.range-tick {
-  position: absolute;
-  top: 50%;
-  width: 1px;
-  height: 8px;
-  margin-top: -4px;
-  background: rgba(238, 242, 245, .13);
-}
-.range-input {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 44px;
+.budget-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
-  background: transparent;
-  appearance: none;
-  -webkit-appearance: none;
-  pointer-events: none;
-  outline: none;
 }
-.range-input::-webkit-slider-runnable-track { height: 4px; background: transparent; }
-.range-input::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  margin-top: -7px;
-  border-radius: 50%;
-  border: 3px solid #0c1116;
-  background: #f6f1ec;
-  box-shadow: 0 0 0 1px rgba(238, 242, 245, .5), 0 6px 14px rgba(0, 0, 0, .5);
-  pointer-events: auto;
-  cursor: grab;
-  transition: transform .15s ease, box-shadow .15s ease;
+.budget-fields label { display: grid; gap: 4px; color: var(--b-ink-3); font-size: 11px; }
+.budget-fields input,
+.budget-fields select {
+  min-width: 0;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 7px;
+  border: 1px solid var(--b-line);
+  border-radius: 8px;
+  color: var(--b-ink);
+  background: rgba(238, 242, 245, .045);
+  color-scheme: dark;
 }
-.range-input:active::-webkit-slider-thumb { cursor: grabbing; transform: scale(1.12); }
-.range-input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(233, 139, 107, .5), 0 6px 14px rgba(0, 0, 0, .5); }
-.range-input::-moz-range-track { height: 4px; background: transparent; }
-.range-input::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 3px solid #0c1116;
-  background: #f6f1ec;
-  box-shadow: 0 0 0 1px rgba(238, 242, 245, .5);
-  pointer-events: auto;
-  cursor: grab;
-}
-.range-input:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px rgba(233, 139, 107, .5); }
-
-.range-readout { display: flex; align-items: baseline; gap: 10px; margin-top: -2px; }
-.range-readout span { display: inline-flex; align-items: baseline; gap: 6px; }
-.range-readout small { font-size: 9px; letter-spacing: .08em; color: var(--b-ink-3); }
-.range-readout b { font: 500 15px/1 var(--b-mono); letter-spacing: .01em; color: var(--b-ink); }
-.range-dash { flex: 1; height: 1px; background: repeating-linear-gradient(90deg, var(--b-line) 0 5px, transparent 5px 9px); }
+.budget-fields:disabled { opacity: .55; }
+.budget-fields .brief-link { grid-column: 1 / -1; justify-self: start; }
+.budget-note, .budget-error { margin: 6px 0; font-size: 11px; color: var(--b-ink-3); }
+.budget-error { color: #ffbaa5; }
 
 .type-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
@@ -1016,6 +895,12 @@ function submit() {
 
 /* 底栏 */
 .brief-actions {
+  position: sticky;
+  bottom: -32px;
+  z-index: 3;
+  background: #10161c;
+  margin-bottom: -16px;
+  padding-bottom: 16px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1062,6 +947,13 @@ function submit() {
   to { transform: scale(1.55); opacity: 0; }
 }
 
+@media (min-width: 861px) and (max-height: 970px) {
+  .style-bubble { width: calc(var(--bubble-size) * .88); height: calc(var(--bubble-size) * .88); }
+  .bubble-field { padding-block: 12px; }
+  .brief-body { margin-top: 12px; }
+  .brief-col { gap: 10px; }
+}
+
 @media (max-width: 860px) {
   .brief-body { grid-template-columns: 1fr; gap: 18px; }
   .brief-styles { order: 2; }
@@ -1083,7 +975,6 @@ function submit() {
   .place-row { flex-wrap: wrap; }
   .city-picker { flex: 1 1 100%; }
   .city-pop { width: 100%; }
-  .budget-presets button { font-size: 9px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

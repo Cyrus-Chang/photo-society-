@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Aperture, Camera, Check, Eye, Sparkles, Users } from 'lucide-vue-next'
+import { Aperture, Camera, Check, Eye, Sparkles, Store } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import BaseModal from './BaseModal.vue'
 import { brand } from '../utils/brand'
@@ -17,7 +17,7 @@ const occupation = ref(profile.occupation)
 const city = ref(profile.city)
 const bio = ref(profile.bio)
 
-const icons = { visitor: Eye, enthusiast: Camera, photographer: Aperture, creator: Sparkles, partner: Users }
+const icons = { visitor: Eye, enthusiast: Camera, photographer: Aperture, creator: Sparkles, studio: Store }
 const pickedLabel = computed(() => identities.find((item) => item.key === picked.value)?.label ?? '')
 
 function confirm() {
@@ -105,7 +105,7 @@ function confirm() {
         </label>
 
         <label class="identity-field">
-          <span>MBTI（可选 · 只用于搭子匹配）</span>
+          <span>MBTI（可选 · 只用于匹配）</span>
           <select v-model="mbti">
             <option value="">先不填</option>
             <option v-for="type in MBTI_TYPES" :key="type" :value="type">{{ type }}</option>

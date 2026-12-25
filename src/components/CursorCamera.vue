@@ -136,6 +136,21 @@ html.has-cam-cursor [contenteditable=''] {
   cursor: text !important;
 }
 
+/* 原生模态框位于顶层，相机图层无法覆盖它；打开时使用系统光标。 */
+html.has-cam-cursor:has(dialog:modal),
+html.has-cam-cursor:has(dialog:modal) * {
+  cursor: auto !important;
+}
+html.has-cam-cursor:has(dialog:modal) :is(button, a, label[for]) {
+  cursor: pointer !important;
+}
+html.has-cam-cursor:has(dialog:modal) :is(input:not([type='checkbox']):not([type='radio']):not([type='button']):not([type='submit']):not([type='reset']):not([type='file']):not([type='range']), textarea, [contenteditable='true'], [contenteditable='']) {
+  cursor: text !important;
+}
+html.has-cam-cursor:has(dialog:modal) .cam-cursor {
+  display: none;
+}
+
 .cam-cursor {
   position: fixed;
   left: 0;
