@@ -452,8 +452,8 @@ onBeforeUnmount(() => {
 .profile-match-head { display: grid; gap: 3px; margin-bottom: 12px; }
 .profile-match-head strong { font-size: 11.5px; font-weight: 500; color: var(--p-ink-2); }
 .profile-match-head span { font-size: 9.5px; line-height: 1.65; color: var(--p-ink-3); }
-.profile-switch { display: flex; align-items: flex-start; gap: 11px; margin-top: 18px; padding: 12px 13px; border-radius: 12px; border: 1px solid var(--p-line); background: rgba(238, 242, 245, .02); cursor: pointer; }
-.profile-switch input { position: absolute; opacity: 0; pointer-events: none; }
+.profile-switch { position: relative; display: flex; align-items: flex-start; gap: 11px; margin-top: 18px; padding: 12px 13px; border-radius: 12px; border: 1px solid var(--p-line); background: rgba(238, 242, 245, .02); cursor: pointer; }
+.profile-switch input { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .profile-switch-track { position: relative; flex: 0 0 auto; width: 36px; height: 21px; margin-top: 1px; border-radius: 999px; background: rgba(238, 242, 245, .16); transition: background .25s ease; }
 .profile-switch-track i { position: absolute; left: 3px; top: 3px; width: 15px; height: 15px; border-radius: 50%; background: #cfd9dd; transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
 .profile-switch input:checked + .profile-switch-track { background: rgba(233, 139, 107, .85); }

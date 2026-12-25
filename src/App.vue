@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Bell, ChevronDown, Compass, LogOut, Plus, Search, UserRound } from 'lucide-vue-next'
+import PageAtmosphere from './components/PageAtmosphere.vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import IdentityModal from './components/IdentityModal.vue'
 import CursorCamera from './components/CursorCamera.vue'
@@ -65,7 +66,7 @@ const activeLabel = computed(() => {
 
 // 文档型页面（工作台 / 订单 / 发布 / 作品详情 / 摄影师主页 / 个人信息）走深色主题。
 const orderPageNames = new Set(['orders', 'order-detail', 'orders-demo', 'order-demo'])
-const docPageNames = new Set(['studio', 'studio-office', 'booking-slots', 'publish', 'work', 'photographer', 'profile', 'taste'])
+const docPageNames = new Set(['match', 'studio', 'studio-office', 'booking-slots', 'publish', 'work', 'photographer', 'profile', 'taste'])
 const isOrderPage = computed(() => orderPageNames.has(String(route.name ?? '')))
 const isDocPage = computed(() => isOrderPage.value || docPageNames.has(String(route.name ?? '')))
 
@@ -144,7 +145,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell cinema-shell" :class="{ 'doc-shell': isDocPage, 'orders-shell': isOrderPage }">
+  <div class="app-shell cinema-shell" :class="{ 'doc-shell': isDocPage, 'darkroom': isDocPage && route.name !== 'photographer', 'orders-shell': isOrderPage }">
     <div id="page-wallpaper"><WallpaperLayer v-if="isWallpaperPage" :wallpaper="personalize.wallpaper" /></div>
     <header v-if="showChrome" class="topbar">
       <RouterLink class="brand" to="/" aria-label="回到拍社首页">
@@ -197,6 +198,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <PageAtmosphere v-if="isDocPage && route.name !== 'photographer'" variant="darkroom" />
     <main class="page-wrap">
       <RouterView v-slot="{ Component, route: viewRoute }">
         <Transition

@@ -4973,3 +4973,65 @@ button.ps-publish { background: transparent; }
   .market-page.ps-market .market-toolbar .toolbar-actions { justify-content: flex-end; min-width: 0; }
   .market-page.ps-market .market-toolbar .ps-publish { white-space: nowrap; }
 }
+
+/* Photography pages: typography, readability and motion */
+#app .hp-screen--platform .hp-veil {
+  background:
+    linear-gradient(180deg, rgba(6, 12, 18, .82) 0%, rgba(6, 12, 18, .46) 32%, rgba(6, 12, 18, .78) 56%, rgba(6, 12, 18, .95) 100%);
+}
+#app .home-intro-grid p { color: rgba(242, 238, 231, .78); font-size: 13px; line-height: 1.85; }
+#app .home-intro-grid h3 { text-shadow: 0 1px 18px rgba(6, 12, 18, .8); }
+
+#app :is(h1, h2, h3) { text-wrap: balance; }
+#app :is(p, li, figcaption) { text-wrap: pretty; }
+
+#app .tp-head h1 {
+  font-family: var(--display); font-weight: 600; letter-spacing: -.02em;
+  font-size: clamp(30px, 4.4vw, 52px); line-height: 1.15;
+}
+#app .tp-head p { color: var(--ps-ink-2, rgba(238, 242, 245, .74)); }
+#app .tp-head b { color: var(--ps-accent-2, #f4a688); font-weight: 500; }
+
+#app .office {
+  --office-accent: var(--ps-accent, #e9896b);
+  font-family: var(--body);
+}
+#app .office :is(h1, h2) { font-family: var(--display); font-weight: 600; letter-spacing: -.01em; }
+#app .office .brand b { font-family: var(--ps-mono, monospace); }
+
+#app .orders-list .empty-state {
+  border: 1px solid var(--ps-line, rgba(238, 242, 245, .14));
+  border-radius: 22px;
+  background: radial-gradient(120% 140% at 50% 0%, rgba(233, 137, 107, .08), transparent 60%), rgba(18, 24, 31, .55);
+  backdrop-filter: blur(12px);
+}
+#app :is(.orders-list .empty-state, .pp-card) .button {
+  border-radius: 999px;
+  transition: transform var(--ps-d-2, 280ms) var(--ps-e-out, ease), box-shadow var(--ps-d-2, 280ms) var(--ps-e-out, ease);
+}
+#app :is(.orders-list .empty-state, .pp-card) .button-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 28px -10px rgba(233, 137, 107, .7);
+}
+#app .pp-card { border-radius: 22px; }
+
+#app .app-shell .detail-author-locked:has(+ .detail-author) {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: -12px 0 4px; padding: 3px 11px;
+  border: 1px solid var(--ps-line, rgba(238, 242, 245, .14)); border-radius: 999px;
+  color: var(--ps-info, #9db7c6); font-size: 11px;
+}
+
+
+.app-shell.doc-shell.darkroom { isolation: isolate; background: var(--ps-bg, #0a0c0f); }
+.app-shell.darkroom .ps-atmos-darkroom { z-index: -1; }
+.app-shell.darkroom :is(.match-page, .office) { background: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .darkroom :is(.tp-head, .match-head, .orders-page, .detail-copy, .publish-form-card, .office) h1,
+  .darkroom :is(.tp-head, .match-head, .orders-page, .detail-copy, .publish-form-card) h1 + p {
+    animation: reveal-up .9s var(--ps-e-out, ease-out) backwards;
+  }
+  .darkroom :is(.tp-head, .match-head, .orders-page, .detail-copy, .publish-form-card) h1 + p {
+    animation-delay: .12s;
+  }
+}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { startDarkroom } from '../utils/darkroom'
 import { bgUrl } from '../utils/media'
 
 /**
@@ -11,16 +12,16 @@ import { bgUrl } from '../utils/media'
  * 性能：
  *  - 粒子数按视口面积算，上限 120；devicePixelRatio 封顶 2；
  *  - 页面不可见时停 rAF；prefers-reduced-motion 时只画一帧静态星点；
- *  - 纯 Canvas 2D + 小半径圆，不用滤镜/阴影（那两样在低端机上最贵）。
+ *  - 星轨和星云使用 Canvas 2D + 小半径圆，不用滤镜/阴影（那两样在低端机上最贵）。
  */
-const props = defineProps<{ variant: 'discover' | 'market' }>()
+const props = defineProps<{ variant: 'discover' | 'market' | 'darkroom' }>()
 
 const FILE: Record<'discover' | 'market', string> = {
   discover: 'discover-star-trail.webp',
   market: 'market-nebula.webp'
 }
 
-const image = computed(() => bgUrl(FILE[props.variant]))
+const image = computed(() => props.variant === 'darkroom' ? '' : bgUrl(FILE[props.variant]))
 const mediaStyle = computed(() => image.value ? { backgroundImage: `url("${image.value}")` } : {})
 
 const wrapRef = ref<HTMLElement | null>(null)
@@ -32,6 +33,17 @@ type Meteor = { x: number; y: number; vx: number; vy: number; life: number; max:
 let teardown: (() => void) | null = null
 
 function start() {
+  const wrap = wrapRef.value
+  const canvas = canvasRef.value
+  if (!wrap || !canvas) return
+  if (props.variant === 'darkroom') {
+    teardown = startDarkroom(wrap, startStars)
+    if (teardown) return
+  }
+  startStars()
+}
+
+function startStars() {
   const wrap = wrapRef.value
   const canvas = canvasRef.value
   if (!wrap || !canvas) return

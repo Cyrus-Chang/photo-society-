@@ -404,8 +404,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.agent-consent { display: flex; align-items: flex-start; gap: .55rem; color: rgba(238, 242, 245, .74); font-size: 12px; line-height: 1.6; }
-.agent-consent input { accent-color: #e98b6b; }
+.agent-consent { justify-content: flex-start; text-align: left; cursor: pointer; display: flex; align-items: flex-start; gap: .55rem; color: rgba(238, 242, 245, .74); font-size: 12px; line-height: 1.6; }
+.agent-consent input { flex: none; width: 15px; height: 15px; margin: 3px 0 0; accent-color: #e98b6b; }
 .agent-details { border: 1px solid rgba(238, 242, 245, .12); border-radius: 10px; padding: 10px 12px; font-size: 12px; }
 .agent-details summary { cursor: pointer; color: rgba(238, 242, 245, .84); }
 .agent-detail-body { display: grid; gap: 5px; margin: 8px 0 4px; line-height: 1.55; overflow-wrap: anywhere; }
